@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import secrets
@@ -18,6 +19,7 @@ from urllib.parse import quote, urlsplit
 from .client import APIError, Transport, TransportError, decode, endpoint
 
 PROTOCOL_VERSION = "ev-unified-session-v1"
+_logger = logging.getLogger(__name__)
 DEFAULT_IDLE_TIMEOUT_SEC = 30.0
 DEFAULT_HEARTBEAT_INTERVAL_SEC = 5.0
 SESSION_RECOVERY_PROTOCOL = "episode-receipts-v1"
@@ -102,14 +104,35 @@ def unpack_frame(raw: bytes) -> tuple[dict, dict[str, bytes]]:
 class _WebSocketStream:
     """Minimal RFC 6455 client/server frame reader & writer using Python stdlib sockets."""
 
-    def __init__(self, sock: socket.socket, *, mask_outgoing: bool):
+    MAX_MESSAGE_BYTES = 64 * 1024 * 1024
+
+    def __init__(
+        self,
+        sock: socket.socket,
+        *,
+        mask_outgoing: bool,
+        initial_buffer: bytes = b"",
+    ):
         self.sock = sock
         self.mask_outgoing = mask_outgoing
         self._lock = threading.Lock()
+        self._buffer = bytearray(initial_buffer)
+        self._close_sent = False
 
     def _recv_exact(self, n: int) -> bytes:
-        chunks = []
-        remaining = n
+        if n == 0:
+            return b""
+        if self._buffer:
+            if len(self._buffer) >= n:
+                data = bytes(self._buffer[:n])
+                del self._buffer[:n]
+                return data
+            chunks = [bytes(self._buffer)]
+            remaining = n - len(self._buffer)
+            self._buffer.clear()
+        else:
+            chunks = []
+            remaining = n
         while remaining > 0:
             chunk = self.sock.recv(remaining)
             if not chunk:
@@ -147,35 +170,98 @@ class _WebSocketStream:
             self.sock.sendall(frame)
 
     def recv_binary(self) -> bytes:
+        fragments: list[bytes] | None = None
+        total_size = 0
         while True:
             b1, b2 = struct.unpack("!BB", self._recv_exact(2))
+            fin = bool(b1 & 0x80)
+            rsv = b1 & 0x70
             opcode = b1 & 0x0F
             masked = bool(b2 & 0x80)
             length = b2 & 0x7F
+            if rsv != 0:
+                raise TransportError("Unexpected WebSocket RSV bits")
+            if self.mask_outgoing and masked:
+                raise TransportError("Received masked WebSocket frame from server")
+            if not self.mask_outgoing and not masked:
+                raise TransportError("Received unmasked WebSocket frame from client")
+            if opcode >= 0x8:
+                if not fin:
+                    raise TransportError("Fragmented WebSocket control frame")
+                if length > 125:
+                    raise TransportError("WebSocket control frame exceeds 125 bytes")
             if length == 126:
                 (length,) = struct.unpack("!H", self._recv_exact(2))
             elif length == 127:
                 (length,) = struct.unpack("!Q", self._recv_exact(8))
-            if length > 64 * 1024 * 1024:
-                raise TransportError("WebSocket frame exceeds 64 MiB limit")
+                if length & (1 << 63):
+                    raise TransportError("Invalid 64-bit WebSocket frame length")
+            if length > self.MAX_MESSAGE_BYTES:
+                raise TransportError(
+                    f"WebSocket frame exceeds {self.MAX_MESSAGE_BYTES} bytes"
+                )
+            if (
+                opcode == 0x0
+                and fragments is not None
+                and total_size + length > self.MAX_MESSAGE_BYTES
+            ):
+                raise TransportError(
+                    f"WebSocket message exceeds {self.MAX_MESSAGE_BYTES} bytes"
+                )
             mask_key = self._recv_exact(4) if masked else b""
             data = self._recv_exact(length) if length else b""
             if masked:
                 data = bytes(b ^ mask_key[i & 3] for i, b in enumerate(data))
             if opcode == 0x8:  # CLOSE
+                if not self._close_sent:
+                    echo_payload = b""
+                    if len(data) >= 2:
+                        (code,) = struct.unpack("!H", data[:2])
+                        if 1000 <= code <= 4999 and code not in {
+                            1004,
+                            1005,
+                            1006,
+                            1015,
+                        }:
+                            echo_payload = data[:2]
+                    self._close_sent = True
+                    try:
+                        self._send_frame(0x8, echo_payload)
+                    except Exception:
+                        pass
                 raise TransportError("WebSocket closed by peer")
             if opcode == 0x9:  # PING
                 self.send_pong(data)
                 continue
             if opcode == 0xA:  # PONG
                 continue
-            return data
+            if opcode == 0x2:  # BINARY
+                if fragments is not None:
+                    raise TransportError(
+                        "Unexpected data frame during fragmented WebSocket message"
+                    )
+                if fin:
+                    return data
+                fragments = [data]
+                total_size = len(data)
+                continue
+            if opcode == 0x0:  # CONTINUATION
+                if fragments is None:
+                    raise TransportError("Unexpected WebSocket continuation frame")
+                total_size += len(data)
+                fragments.append(data)
+                if fin:
+                    return b"".join(fragments)
+                continue
+            raise TransportError(f"Unsupported WebSocket opcode: 0x{opcode:x}")
 
     def close(self) -> None:
-        try:
-            self._send_frame(0x8, b"")
-        except Exception:
-            pass
+        if not self._close_sent:
+            self._close_sent = True
+            try:
+                self._send_frame(0x8, b"")
+            except Exception:
+                pass
         try:
             self.sock.close()
         except Exception:
@@ -222,9 +308,12 @@ class SessionSocketTransport:
             try:
                 self._ws = self._handshake_websocket(self._http_fallback.url)
                 return "websocket"
-            except Exception:
+            except Exception as exc:
                 if self.mode == "websocket":
                     raise
+                _logger.warning(
+                    "WebSocket handshake failed (%s); falling back to HTTP", exc
+                )
                 self._ws = None
                 return "http"
         return "http"
@@ -233,48 +322,97 @@ class SessionSocketTransport:
         parsed = urlsplit(base_http_url)
         use_tls = parsed.scheme == "https"
         host = parsed.hostname or "127.0.0.1"
-        port = parsed.port or (443 if use_tls else 80)
-        ws_path = f"/v1/submissions/{quote(self.session_id, safe='')}/session/ws"
-        raw_sock = socket.create_connection((host, port), timeout=min(self.timeout, 15.0))
-        raw_sock.settimeout(self.timeout)
-        if use_tls:
-            ctx = ssl.create_default_context()
-            raw_sock = ctx.wrap_socket(raw_sock, server_hostname=host)
-        ws_key = base64.b64encode(secrets.token_bytes(16)).decode("ascii")
-        req_lines = [
-            f"GET {ws_path} HTTP/1.1",
-            f"Host: {host}:{port}",
-            "Upgrade: websocket",
-            "Connection: Upgrade",
-            f"Sec-WebSocket-Key: {ws_key}",
-            "Sec-WebSocket-Version: 13",
-            f"Authorization: Bearer {self.token}",
-            f"X-EmbodiVerse-Protocol: {PROTOCOL_VERSION}",
-            "\r\n",
-        ]
-        raw_sock.sendall("\r\n".join(req_lines).encode("ascii"))
-        response_buf = b""
-        while b"\r\n\r\n" not in response_buf:
-            chunk = raw_sock.recv(4096)
-            if not chunk:
-                raw_sock.close()
-                raise TransportError("Connection closed during WebSocket handshake")
-            response_buf += chunk
-            if len(response_buf) > 16384:
-                raw_sock.close()
+        default_port = 443 if use_tls else 80
+        port = parsed.port or default_port
+        host_ascii = host if ":" in host else host.encode("idna").decode("ascii")
+        host_header = f"[{host_ascii}]" if ":" in host_ascii else host_ascii
+        if parsed.port is not None and port != default_port:
+            host_header = f"{host_header}:{port}"
+        base_path = parsed.path.rstrip("/")
+        ws_path = (
+            f"{base_path}/v1/submissions/{quote(self.session_id, safe='')}/session/ws"
+        )
+        handshake_timeout = min(self.timeout, 15.0)
+        deadline = time.monotonic() + handshake_timeout
+        raw_sock = socket.create_connection((host, port), timeout=handshake_timeout)
+        try:
+            raw_sock.settimeout(handshake_timeout)
+            if use_tls:
+                ctx = ssl.create_default_context()
+                raw_sock = ctx.wrap_socket(raw_sock, server_hostname=host_ascii)
+            ws_key = base64.b64encode(secrets.token_bytes(16)).decode("ascii")
+            req_lines = [
+                f"GET {ws_path} HTTP/1.1",
+                f"Host: {host_header}",
+                "Upgrade: websocket",
+                "Connection: Upgrade",
+                f"Sec-WebSocket-Key: {ws_key}",
+                "Sec-WebSocket-Version: 13",
+                f"Authorization: Bearer {self.token}",
+                f"X-EmbodiVerse-Protocol: {PROTOCOL_VERSION}",
+            ]
+            raw_sock.sendall(("\r\n".join(req_lines) + "\r\n\r\n").encode("ascii"))
+            response_buf = b""
+            while (header_end := response_buf.find(b"\r\n\r\n")) < 0:
+                if len(response_buf) > 16384:
+                    raise TransportError("Oversized WebSocket handshake response")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TransportError("WebSocket handshake timed out")
+                raw_sock.settimeout(remaining)
+                try:
+                    chunk = raw_sock.recv(4096)
+                except TimeoutError as exc:
+                    raise TransportError("WebSocket handshake timed out") from exc
+                if not chunk:
+                    raise TransportError("Connection closed during WebSocket handshake")
+                response_buf += chunk
+            if header_end > 16384:
                 raise TransportError("Oversized WebSocket handshake response")
-        header_block = response_buf.split(b"\r\n\r\n", 1)[0].decode("latin1")
-        status_line = header_block.splitlines()[0]
-        if " 101 " not in status_line:
+            header_bytes = response_buf[:header_end]
+            leftover = response_buf[header_end + 4 :]
+            header_lines = header_bytes.decode("latin1").split("\r\n")
+            status_line = header_lines[0] if header_lines else ""
+            status_parts = status_line.split(" ", 2)
+            if (
+                len(status_parts) < 2
+                or not status_parts[0].startswith("HTTP/1.")
+                or status_parts[1] != "101"
+            ):
+                raise TransportError(
+                    f"WebSocket upgrade not active ({status_line[:200]})"
+                )
+            headers: dict[str, list[str]] = {}
+            for line in header_lines[1:]:
+                if ":" in line:
+                    name, value = line.split(":", 1)
+                    headers.setdefault(name.strip().lower(), []).append(value.strip())
+            if not any(v.lower() == "websocket" for v in headers.get("upgrade", [])):
+                raise TransportError("Missing or invalid Upgrade header")
+            conn_tokens = {
+                tok.strip().lower()
+                for v in headers.get("connection", [])
+                for tok in v.split(",")
+            }
+            if "upgrade" not in conn_tokens:
+                raise TransportError("Missing Connection: Upgrade header")
+            if any(v for v in headers.get("sec-websocket-extensions", [])):
+                raise TransportError("Unexpected Sec-WebSocket-Extensions header")
+            if any(v for v in headers.get("sec-websocket-protocol", [])):
+                raise TransportError("Unexpected Sec-WebSocket-Protocol header")
+            expected_accept = base64.b64encode(
+                hashlib.sha1(
+                    (ws_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")
+                ).digest()
+            ).decode("ascii")
+            accept_values = headers.get("sec-websocket-accept", [])
+            if len(accept_values) != 1 or accept_values[0] != expected_accept:
+                raise TransportError("Invalid Sec-WebSocket-Accept header")
+            raw_sock.settimeout(self.timeout)
+        except BaseException:
             raw_sock.close()
-            raise TransportError(f"WebSocket upgrade not active ({status_line})")
-        expected_accept = base64.b64encode(
-            hashlib.sha1((ws_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
-        ).decode("ascii")
-        if expected_accept.lower() not in header_block.lower():
-            raw_sock.close()
-            raise TransportError("Invalid Sec-WebSocket-Accept header")
-        return _WebSocketStream(raw_sock, mask_outgoing=True)
+            raise
+        return _WebSocketStream(raw_sock, mask_outgoing=True, initial_buffer=leftover)
 
     def call(
         self,
