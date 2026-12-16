@@ -146,11 +146,13 @@ def test_local_client_from_connection_and_multi_task_routes(tmp_path, monkeypatc
     )
     env.image()
     env.image(camera="camera_1")
+    env.usage()
 
     assert calls[0] == ("/tasks", None, False)
     assert calls[1][0] == "/start" and calls[1][1]["task_id"] == "E001-T201"
     assert calls[2] == ("/image", None, True)
     assert calls[3] == ("/image?camera=camera_1", None, True)
+    assert calls[4] == ("/usage", None, False)
 
 
 def test_minimal_example_default_connection_and_mock(tmp_path):

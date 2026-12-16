@@ -52,11 +52,26 @@ if False:
   - `env.image()` returns PNG bytes from the primary public camera.
   - `env.image(camera="<camera_id>")` fetches a specific public camera listed in `spec["task"]["cameras"]` or `obs["observation"]["images"]`.
 - **Step-Level Private Verification**: The simulation checks task goal and safety predicates after every control tick. There is no manual "declare success" call—`obs["terminated"]` becomes `True` automatically when goal criteria are met, an irreversible safety constraint fails, or the simulated time budget expires.
+- **Episode Budget & Usage**: An episode ends only when the goal is reached, a frozen task rule fails, the simulated control-step budget (advanced solely by `act`) is used up, or you call `give_up`. `describe`, `observe`, `image`, `model_files` and `read_model` never consume the episode budget, and each SDK call reaches the task exactly once. Every response carries a `usage` snapshot (`control_steps_used`, `max_control_steps`, `control_steps_remaining`, `requests_total`, per-operation `request_counts`); `env.usage()` and `env.status()` return it without being counted. Requests are counted for transparency only (`request_limit_enforced: false`).
 - **Switching Tasks**: Switch tasks from the terminal with `python ./task_env/tooling/ev_client.py start --task <TaskID>`, in the browser console (`console.py`), or programmatically via `env.stop()` followed by `env.start(task_id="<TaskID>", ...)`.
 
 ---
 
-## 3. Recording Per-Step Frames & Rendered Rollout Videos (`rollout.mp4`)
+## 3. Episode Outcomes & Scoring
+
+Each finished episode is reported with one `rollout_result`; the native outcome and reason are kept alongside it.
+
+| `rollout_result` | When | Scoring |
+| --- | --- | --- |
+| `success` | Goal reached within the simulated time budget | 1 |
+| `failure` | Simulated time budget used up (`simulation_deadline`), a frozen failure rule triggered, the host episode time limit expired, or `give_up` | 0, counted in the success-rate denominator, not re-run |
+| `interrupted` | System fault (renderer/GPU/process crash, lost connection) | Fix the fault and re-run the latest episode; when reporting a fixed snapshot with unresolved interruptions, report their count and use all tasks as the denominator |
+
+Request counts never produce `interrupted` or `failure`.
+
+---
+
+## 4. Recording Per-Step Frames & Rendered Rollout Videos (`rollout.mp4`)
 
 `examples/minimal_example.py` saves every rendered RGB observation (`frames/frame_0000.png`, `frames/frame_0001.png`, …) and encodes an H.264 (`yuv420p`) **`rollout.mp4`** video automatically whenever `ffmpeg` is installed:
 
@@ -100,7 +115,7 @@ encode_mp4_from_frames(frames_dir, out_dir / "rollout.mp4", fps=15)
 
 ---
 
-## 4. Reference Policy Templates & SDK Unit Tests
+## 5. Reference Policy Templates & SDK Unit Tests
 
 Reference implementations are provided in [`examples/`](../examples/):
 - [`examples/minimal_example.py`](../examples/minimal_example.py): End-to-end closed-loop runner with `--mock` CPU verification, live GPU execution, and `rollout.mp4` encoding.
