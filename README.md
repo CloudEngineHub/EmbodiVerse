@@ -80,7 +80,7 @@ After testing your model or policy locally on **EmbodiVerse-100**, submit an app
   &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
   <a href="https://discord.gg/Pf3vG6BSgm"><img src="assets/logos/discord-group-qr.png" alt="EmbodiVerse Discord Community Invitation" height="260"/></a>
   &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="assets/logos/wechat-group-qr.png" alt="EmbodiVerse WeChat Community Group" height="260"/>
+  <a href="https://embodiverse.github.io/eval.html#wechat-qr-img"><img src="https://embodiverse.github.io/media/images/wechat-group-qr.png" alt="EmbodiVerse WeChat Community Group" height="260"/></a>
 </p>
 
 <p align="center">
