@@ -52,7 +52,8 @@ if False:
   - `env.image()` returns PNG bytes from the primary public camera.
   - `env.image(camera="<camera_id>")` fetches a specific public camera listed in `spec["task"]["cameras"]` or `obs["observation"]["images"]`.
 - **Step-Level Private Verification**: The simulation checks task goal and safety predicates after every control tick. There is no manual "declare success" call—`obs["terminated"]` becomes `True` automatically when goal criteria are met, an irreversible safety constraint fails, or the simulated time budget expires.
-- **Episode Budget & Usage**: An episode ends only when the goal is reached, a frozen task rule fails, the simulated control-step budget (advanced solely by `act`) is used up, or you call `give_up`. `describe`, `observe`, `image`, `model_files` and `read_model` never consume the episode budget, and each SDK call reaches the task exactly once. Every response carries a `usage` snapshot (`control_steps_used`, `max_control_steps`, `control_steps_remaining`, `requests_total`, per-operation `request_counts`); `env.usage()` and `env.status()` return it without being counted. Requests are counted for transparency only (`request_limit_enforced: false`).
+- **Episode Budget & Usage**: An episode ends only when the goal is reached, a frozen task rule fails, the simulated control-step budget (advanced solely by `act`) is used up, the host episode time limit expires, or you call `give_up`. `describe`, `observe`, `image`, `model_files` and `read_model` never consume the episode budget, and each SDK call reaches the task exactly once. Every response carries a `usage` snapshot (`control_steps_used`, `max_control_steps`, `control_steps_remaining`, `requests_total`, per-operation `request_counts`); `env.usage()` and `env.status()` return it without being counted. Requests are counted for transparency only (`request_limit_enforced: false`).
+- **Host Episode Time Limit**: Each episode has a fixed host (real-time) limit of **12 hours (43,200 s)**, counted from the episode reset during task start-up (start-up after the reset, typically a few minutes, is included). It covers all agent thinking, SDK calls and simulation time. When it expires the episode ends as `budget_exhausted` with reason `wall_timeout`, scored as `failure`. The limit is enforced by the local task service and is intentionally not exposed in `describe`, observations or `usage`.
 - **Switching Tasks**: Switch tasks from the terminal with `python ./task_env/tooling/ev_client.py start --task <TaskID>`, in the browser console (`console.py`), or programmatically via `env.stop()` followed by `env.start(task_id="<TaskID>", ...)`.
 
 ---
@@ -64,7 +65,7 @@ Each finished episode is reported with one `rollout_result`; the native outcome 
 | `rollout_result` | When | Scoring |
 | --- | --- | --- |
 | `success` | Goal reached within the simulated time budget | 1 |
-| `failure` | Simulated time budget used up (`simulation_deadline`), a frozen failure rule triggered, the host episode time limit expired, or `give_up` | 0, counted in the success-rate denominator, not re-run |
+| `failure` | Simulated time budget used up (`simulation_deadline`), a frozen failure rule triggered, the 12-hour host episode time limit expired (`wall_timeout`), or `give_up` | 0, counted in the success-rate denominator, not re-run |
 | `interrupted` | System fault (renderer/GPU/process crash, lost connection) | Fix the fault and re-run the latest episode; when reporting a fixed snapshot with unresolved interruptions, report their count and use all tasks as the denominator |
 
 Request counts never produce `interrupted` or `failure`.
