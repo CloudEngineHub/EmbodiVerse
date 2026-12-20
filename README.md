@@ -15,23 +15,19 @@
 <p align="center">
   <img src="assets/teaser.jpg" alt="EmbodiVerse Teaser" width="100%"/>
   <br>
-  <b>EmbodiVerse</b> spans a broad spectrum of open-world embodiments and practical physical tasks.</em> 
+  <b>EmbodiVerse</b> spans a broad spectrum of open-world embodiments and practical physical tasks.
 </p>
 
 </div>
-
-
 
 ## 🔥 News
 - **[2026/12]** — Release the EmbodiVerse [technical report](https://arxiv.org/abs/2612.04362) and [project page](https://embodiverse.github.io).
 - **[2026/12]** — Release evaluation tool `embodiverse-client` here and **EmbodiVerse-100** subset on [Hugging Face](https://huggingface.co/datasets/MirroS-Lab/EmbodiVerse).
 
-
-
 ## ✨ Highlights
 
 - 🌍 **Open-World Diversity** — **1,000 tasks** spanning **143 embodiments**, from research arms, dexterous hands, and humanoids to cranes, crop harvesters, surgical systems, and underwater and orbital robots. Every task is derived from a real-world scenario and rebuilt through a real-to-sim pipeline with **Newton** physics and **NVIDIA Isaac Sim** rendering.
-- 📦 **Open-Source EmbodiVerse-100** — A compact **100-task** set covering **100 embodiments**, released on [Hugging Face](https://huggingface.co/datasets/MirroS-Lab/EmbodiVerse) together with the `embodiverse-client` SDK so the community can run, reproduce, and compare models on the same tasks locally.
+- 📦 **EmbodiVerse-100** — Run 98 published L1 tasks across 98 embodiments with the Python SDK and [Hugging Face task packages](https://huggingface.co/datasets/MirroS-Lab/EmbodiVerse).
 - 🔌 **Unified Interface, Harnesses & Verified Evaluation** — One observation–action contract for **VLM/LLM Agents, VLAs, WAMs, and RL/IL policies** through direct, code, or policy control, with built-in support for evaluating **agent harnesses** (e.g., Claude Code, Codex CLI), step-level physics verification, rollout MP4 replays, and a multi-harness public leaderboard.
 
 <!-- task-gallery:start -->
@@ -39,41 +35,34 @@
   <a href="https://embodiverse.github.io/"><img src="assets/task-gallery/task-carousel.webp" alt="EmbodiVerse task gallery: Stool Assembly, Assisted Feeding, Dishwasher Loading, Can Disposal, Vehicle Assembly, Container Unloading, Log Loading, Needle Handover, Spill Cleanup, Module Replacement, Litter Collection, Valve Turning, Bucket Delivery" width="100%"/></a>
 </p>
 
-
 ## 🚀 Quick Start
 
-Run **EmbodiVerse-100** (**100 tasks across 100 embodiments** on [`MirroS-Lab/EmbodiVerse`](https://huggingface.co/datasets/MirroS-Lab/EmbodiVerse)) locally on Ubuntu + NVIDIA RTX GPU.
+Start with the [CPU example](docs/installation.md#3-run-a-5-second-protocol-check-no-gpu-required) to check the SDK. Live tasks require Ubuntu and an NVIDIA RTX GPU. See the [task catalog](docs/tasks.md) for the current release.
 
 ### 🤖 Setup with Your AI Agent (Recommended)
 
-Run commands on your Ubuntu + NVIDIA RTX GPU machine:
+Clone the repository on the GPU host.
 
 ```bash
 git clone https://github.com/MirroS-Lab/EmbodiVerse.git embodiverse-client && cd embodiverse-client
 ```
 
-Open your coding agent (Claude Code, Codex, Gemini CLI, etc.) in this directory, and run our setup skill ([`SKILL.md`](skills/embodiverse-quickstart/SKILL.md)) with following prompt:
-
+Open your coding agent (Claude Code, Codex, Gemini CLI, etc.) in this directory, and run our setup skill ([`SKILL.md`](skills/embodiverse-quickstart/SKILL.md)) with this prompt:
 
 ```text
 Follow `skills/embodiverse-quickstart/SKILL.md` to set up EmbodiVerse and run a live GPU rollout.
 ```
 
-
 ### 📖 Manual Setup
-
-Manually install by following steps:
 
 1. **[Install SDK & Check](docs/installation.md)** — prerequisites, client install, CPU protocol check
 2. **[Download Tasks & Install Runtime](docs/runtime-setup.md)** — fetch tasks, install Isaac Sim + Newton + Blender
 3. **[Launch GPU Task & Record Video](docs/running-tasks.md)** — start via CLI or browser console, save rollout video
 4. **[Plug In Your Agent / Policy](docs/interface.md)** — connect VLM/VLA/WAM/RL policies via client
 
-
-
 ## 💬 Official Evaluation & Community
 
-After testing your model or policy locally on **EmbodiVerse-100**, submit an application via the <a href="https://embodiverse.github.io/eval.html"><b>Official Evaluation Portal</b></a> or contact us through the channels below ([Feishu](https://applink.feishu.cn/client/chat/chatter/add_by_link?link_token=59bn045c-58c4-4a3a-898a-7609e2dbc1eb), [Discord](https://discord.gg/Pf3vG6BSgm) or Wechat) to schedule official evaluation for Leaderboard inclusion:
+After testing your model or policy locally on **EmbodiVerse-100**, submit an application via the <a href="https://embodiverse.github.io/eval.html"><b>Official Evaluation Portal</b></a> or contact us through the channels below ([Feishu](https://applink.feishu.cn/client/chat/chatter/add_by_link?link_token=59bn045c-58c4-4a3a-898a-7609e2dbc1eb), [Discord](https://discord.gg/Pf3vG6BSgm) or WeChat) to schedule official evaluation for Leaderboard inclusion:
 
 <p align="center">
   <img src="assets/logos/feishu-group-qr.png" alt="EmbodiVerse Official Evaluation Feishu Group" height="260"/>
@@ -86,8 +75,6 @@ After testing your model or policy locally on **EmbodiVerse-100**, submit an app
 <p align="center">
   <b>Official Email</b>: <a href="mailto:embodiversecommittee@gmail.com"><code>embodiversecommittee@gmail.com</code></a>
 </p>
-
-
 
 ## 📝 Citation
 
@@ -102,15 +89,11 @@ If you use **EmbodiVerse** in your research or benchmark comparisons, please cit
 }
 ```
 
-
-
 ## 📖 Acknowledgements
 
 EmbodiVerse builds upon high-fidelity simulation engines:
-- **NVIDIA Isaac Sim 5.1** for physically based RTX rendering and USD scene composition;
+- **NVIDIA Isaac Sim** for physically based RTX rendering and USD scene composition;
 - **Newton Multi-Physics Engine** for coupled rigid-body, cable, granular, and deformable contact dynamics.
-
-
 
 ## 🏫 Affiliations
 
@@ -119,8 +102,6 @@ EmbodiVerse builds upon high-fidelity simulation engines:
 </p>
 
 Contributors &amp; partners from **MirroS**, **NVIDIA**, **Allen Institute for AI**, **University of California, Berkeley**, **Massachusetts Institute of Technology**, **EPFL**, **ETH Zurich**, **KTH Royal Institute of Technology**, **Nanyang Technological University, Singapore**, **University of Washington**, **Technical University of Munich**, **Duke-NUS Medical School**, **Princeton University**, **New York University**, **Zhejiang University**, **University of North Carolina at Chapel Hill**, **Eastern Institute of Technology, Ningbo**, **University of Pennsylvania**, **Technical University of Darmstadt**, **Tsinghua University**, **Peking University**, **Stanford University**, and **Carnegie Mellon University**.
-
-
 
 ## ⚖️ License
 

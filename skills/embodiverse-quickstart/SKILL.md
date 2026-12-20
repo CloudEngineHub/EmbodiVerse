@@ -34,10 +34,10 @@ which conda uv python3 ffmpeg blender git curl || true
 Verify the required baseline before proceeding:
 - **OS & Arch**: Ubuntu 22.04 LTS or 24.04 LTS (`x86_64`, `GLIBC >= 2.35`), non-root user with `sudo` access.
 - **GPU & Driver**: NVIDIA RTX GPU (RT Cores required) with **>= 12 GB free VRAM** (16–24+ GB recommended) and NVIDIA Linux Driver **`535.129+`** (`550+` recommended).
-- **Disk Space**: **>= 150 GB free** for the default full 100-task `EmbodiVerse-100` download (~28 GB for Isaac Sim + Newton wheels + ~90 GB task shards + RTX shader caches; **>= 45 GB free** for a single starter task). **If free disk space on the target disk is `< 150 GB`**, automatically alert the user that free disk capacity is insufficient to download all 100 tasks, and ask whether they want to download **1 starter example task (`E001-T201`)** instead (or specify a larger data disk for `./task_env` and `--install-root`).
+- **Disk space** — Check both the download directory and the install destination. The full release contains 111.2 GiB of compressed task archives. Allow additional space for installed assets, the runtime, extraction and shader caches.
 
-Confirm Python runtime layout (and task scope if disk `< 150 GB`) before proceeding:
-1. **Task download scope**: **Default to downloading all 100 released `EmbodiVerse-100` tasks** (`MirroS-Lab/EmbodiVerse`) whenever `>= 150 GB` free disk space is available. Only use the single starter task (`E001-T201`) if free disk space is `< 150 GB` and the user selects the 1-task option (or explicitly requests specific tasks).
+Confirm the download scope and Python runtime layout.
+1. **Tasks** — Follow the user's requested scope. For the full release, check both volumes first. If space is limited, offer the starter task (`E001-T201`) or a larger disk.
 2. **Python runtime layout**:
    - **Single Conda env (Default / Simplest)**: `conda create -n embodiverse python=3.12 -y` for both SDK and Isaac Sim + Newton (`cp312`).
    - **Separate policy & sim envs**: If the user's own model requires Python `3.10`/`3.11`, install `embodiverse-client` in their model env and Isaac Sim + Newton in a dedicated Python `3.12` Conda env (`embodiverse-sim`) or standalone `/opt/embodiverse-runtime`.
@@ -106,19 +106,19 @@ Confirm these artifacts are created in `./minimal_out/`:
 
 ## Step 4 — Download Task Packages & Unpack Core
 
-Download from Hugging Face dataset repo **`MirroS-Lab/EmbodiVerse`** into `./task_env` (**default: download all 100 released `EmbodiVerse-100` tasks**):
+Download the selected files from `MirroS-Lab/EmbodiVerse` into `./task_env`.
 
-- **Default — Full public release download (all 100 `EmbodiVerse-100` tasks across 100 embodiments; requires `>= 150 GB` free disk)**:
+- **Full release (98 tasks)**
 
   ```bash
   hf download MirroS-Lab/EmbodiVerse --repo-type dataset --local-dir ./task_env
   ```
 
-- **Low-disk fallback — Single starter example task (use when free disk `< 150 GB` and confirmed by user, or if explicitly requested)**:
+- **Starter task only**
 
   ```bash
-  hf download MirroS-Lab/EmbodiVerse --repo-type dataset --local-dir ./task_env \
-    manifest.json embodiverse-core.tar.gz tasks/E001-T201.tar.gz
+  hf download MirroS-Lab/EmbodiVerse manifest.json embodiverse-core.tar.gz tasks/E001-T201.tar.gz \
+    --repo-type dataset --local-dir ./task_env
   ```
 
 *(If Hugging Face returns an authentication or gated-repo error, instruct the user to run `hf auth login` first.)*
@@ -205,7 +205,7 @@ python examples/minimal_example.py --steps 15 --fps 5 --out ./gpu_eval_out
 
 Verify completion by checking:
 - `./gpu_eval_out/rollout.mp4` exists and is non-empty
-- `./gpu_eval_out/frames/frame_0000.png` through `frame_0015.png` exist
+- Check that the frame count matches `frames_saved` in the summary. An episode may terminate before the fifteenth action.
 - `./gpu_eval_out/description.json` and `./gpu_eval_out/rollout_summary.json` are valid JSON
 
 ### 7.3 Switch Tasks, Stop Service, or Plug In a Custom Policy
@@ -218,7 +218,7 @@ Verify completion by checking:
   ```bash
   python ./task_env/tooling/ev_client.py stop
   ```
-- **Plug in a custom agent/policy**: Use `LocalClient.from_connection()` (`describe()`, `observe()`, `image(camera=...)`, `act(targets, steps=..., reasoning=...)`, `model_files()` / `read_model()` on L1). Full API details and templates are in `docs/interface.md` and `examples/policy.py`.
+- **Plug in a custom agent/policy**: Use `LocalClient.from_connection()` (`describe()`, `observe()`, `image(camera=...)`, `act({"targets": targets}, steps=1, reasoning=...)`, `model_files()` / `read_model()` on L1). Full API details and templates are in `docs/interface.md` and `examples/policy.py`.
 
 ---
 

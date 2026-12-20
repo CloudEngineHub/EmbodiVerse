@@ -48,8 +48,8 @@ python examples/minimal_example.py --steps 15 --camera camera_0 --fps 5 --out ./
 
 Saved outputs inside `./gpu_eval_out/`:
 - **`rollout.mp4`**: H.264 (`yuv420p`) rendered video compiled automatically via `ffmpeg` from every step's camera frame.
-- **`frames/frame_0000.png` … `frame_0015.png`**: Full-resolution RGB PNG observations captured before action `1` and after each `env.act(...)` step.
-- **`description.json` & `rollout_summary.json`**: Public task instruction, camera IDs, anonymous channel bounds, and rollout step summary. When the task service provides usage statistics, the summary includes its final snapshot with per-operation request counts.
+- **`frames/frame_0000.png` … `frame_0015.png`**: The initial RGB frame and one frame per completed policy action. An early termination produces fewer frames.
+- **`description.json` & `rollout_summary.json`**: Public task instruction, camera IDs, anonymous channel bounds, and rollout step summary. When the task service provides usage statistics, the summary includes the latest [usage snapshot](interface.md#checking-episode-usage).
 
 ---
 

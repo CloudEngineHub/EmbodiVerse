@@ -43,15 +43,12 @@ def run_session(
     policy,
     *,
     warmup_timeout: float = 1800.0,
-    max_iterations: int = 1000,
+    max_iterations: int | None = None,
     on_progress=None,
 ) -> dict:
-    """Execute a local policy over a UnifiedEpisodeSession (remote WebSocket or local Harbor Unix socket).
+    """Run until the session ends or an explicit local iteration limit is reached.
 
-    1. Waits for `QUEUED -> WARMING_UP -> READY` before starting interaction.
-    2. Starts the automatic 3s background heartbeat guard (renewing the 10s server idle lease).
-    3. Steps `policy.act(observation)` using sparse `get_obs()` rendering while server records `trajectory.npz`.
-    4. Returns the final verified session result.
+    A caller that sets max_iterations may receive an in-progress result.
     """
     with session as env:
         description, observation = env.wait_until_ready(
@@ -63,7 +60,7 @@ def run_session(
         policy.reset(description)
         iterations = 0
         while not env.finished and not observation.get("terminated", False):
-            if iterations >= max_iterations:
+            if max_iterations is not None and iterations >= max_iterations:
                 break
             command = policy.act(observation)
             if not isinstance(command, dict) or "action" not in command:
@@ -77,8 +74,8 @@ def run_session(
                 reasoning=reasoning,
                 render_obs=render_obs,
             )
+            iterations += 1
             if reply.get("terminated") or env.finished:
                 break
             observation = reply if render_obs else env.get_obs(include_media=True)
-            iterations += 1
         return env.result()

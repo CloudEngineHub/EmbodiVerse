@@ -11,10 +11,10 @@ from .runner import run, run_session
 from .session import (
     DEFAULT_HEARTBEAT_INTERVAL_SEC,
     DEFAULT_IDLE_TIMEOUT_SEC,
+    PROTOCOL_VERSION,
     EncryptedPackageLoader,
     HarborLocalRuntime,
     HeartbeatGuard,
-    PROTOCOL_VERSION,
     SessionSocketTransport,
     UnifiedEpisodeSession,
     UnifiedSessionRuntimeServer,
@@ -24,15 +24,15 @@ from .session import (
 )
 
 __all__ = [
-    "APIError",
     "DEFAULT_HEARTBEAT_INTERVAL_SEC",
     "DEFAULT_IDLE_TIMEOUT_SEC",
+    "PROTOCOL_VERSION",
+    "APIError",
     "EncryptedPackageLoader",
     "EvaluationClient",
     "HarborLocalRuntime",
     "HeartbeatGuard",
     "LocalClient",
-    "PROTOCOL_VERSION",
     "RemoteEpisode",
     "SessionSocketTransport",
     "TransportError",

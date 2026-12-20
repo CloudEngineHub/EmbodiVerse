@@ -1,19 +1,14 @@
-#!/usr/bin/env python3
-"""Minimal self-contained Client SDK (Socket) random-action baseline demo (Morphology A).
+"""Exercise an available session endpoint with a seeded random policy.
 
-Connects directly to the fixed official evaluation endpoint from Python:
-1. Allocates a task session without any manual web form submission or token setup.
-2. Waits for `queued -> warming_up -> ready` before starting control steps.
-3. Starts an automatic 5s background heartbeat renewing the 30s server idle lease.
-4. Samples random actions within `spec["action_space"]` bounds (expected score: 0.0 / failure)
-   to verify the end-to-end Socket protocol before plugging in your own model.
-5. Prints the Harbor Verifier result and downloads the rendered TaskView MP4 replay when available.
+Use --endpoint to select the service. The default is a local protocol server.
+For a downloaded task, run minimal_example.py against the local task service.
 """
 
 from __future__ import annotations
 
 import argparse
 import random
+
 from embodiverse_client import start_client_eval
 
 

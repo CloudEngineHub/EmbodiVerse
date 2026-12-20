@@ -1,4 +1,4 @@
-"""Unified Socket/WebSocket Session Transport, Warmup State Machine, 10s Heartbeat Lease & Harbor Local Runtime Adapter."""
+"""Session transports, heartbeat management and the local Harbor protocol adapter."""
 
 from __future__ import annotations
 
@@ -7,16 +7,24 @@ import hashlib
 import json
 import logging
 import os
-from pathlib import Path
 import secrets
 import socket
 import ssl
 import struct
+import sys
 import threading
 import time
+from contextlib import suppress
+from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import quote, urlsplit
 
 from .client import APIError, Transport, TransportError, decode, endpoint
+
+if sys.version_info >= (3, 11):
+    from typing import Self
+elif TYPE_CHECKING:
+    from typing_extensions import Self
 
 PROTOCOL_VERSION = "ev-unified-session-v1"
 _logger = logging.getLogger(__name__)
@@ -56,14 +64,16 @@ def pack_frame(header: dict, blobs: dict[str, bytes] | None = None) -> bytes:
     The JSON header records `blob_manifest`: `[{"name": str, "offset": int, "size": int}, ...]`.
     """
     if not isinstance(header, dict):
-        raise ValueError("Frame header must be a dictionary")
+        raise TypeError("Frame header must be a dictionary")
     blobs = blobs or {}
     manifest = []
     payload_parts = []
     offset = 0
     for name, raw in blobs.items():
+        if not isinstance(name, str):
+            raise TypeError("Blob names must be strings")
         if not isinstance(raw, (bytes, bytearray, memoryview)):
-            raise ValueError(f"Blob {name!r} must be bytes-like")
+            raise TypeError(f"Blob {name!r} must be bytes-like")
         chunk = bytes(raw)
         manifest.append({"name": name, "offset": offset, "size": len(chunk)})
         payload_parts.append(chunk)
@@ -85,16 +95,27 @@ def unpack_frame(raw: bytes) -> tuple[dict, dict[str, bytes]]:
     (header_len,) = struct.unpack("!I", buf[:4])
     if header_len <= 0 or 4 + header_len > len(buf):
         raise TransportError("Invalid session frame header length")
-    header = decode(buf[4 : 4 + header_len])
+    try:
+        header = decode(buf[4 : 4 + header_len])
+    except ValueError as exc:
+        raise TransportError("Invalid JSON in session frame header") from exc
     if not isinstance(header, dict):
         raise TransportError("Session frame header must be a JSON object")
     body = buf[4 + header_len :]
-    manifest = header.pop("blob_manifest", []) or []
+    manifest = header.pop("blob_manifest", [])
+    if not isinstance(manifest, list):
+        raise TransportError("Invalid session blob manifest")
     blobs: dict[str, bytes] = {}
     for entry in manifest:
-        name = entry["name"]
-        offset = int(entry["offset"])
-        size = int(entry["size"])
+        if not isinstance(entry, dict):
+            raise TransportError("Invalid session blob entry")
+        name = entry.get("name")
+        offset = entry.get("offset")
+        size = entry.get("size")
+        if not isinstance(name, str) or name in blobs:
+            raise TransportError("Invalid or duplicate session blob name")
+        if type(offset) is not int or type(size) is not int:
+            raise TransportError("Session blob offsets and sizes must be integers")
         if offset < 0 or size < 0 or offset + size > len(body):
             raise TransportError(f"Corrupted blob slice for {name!r}")
         blobs[name] = body[offset : offset + size]
@@ -225,10 +246,8 @@ class _WebSocketStream:
                         }:
                             echo_payload = data[:2]
                     self._close_sent = True
-                    try:
+                    with suppress(OSError):
                         self._send_frame(0x8, echo_payload)
-                    except Exception:
-                        pass
                 raise TransportError("WebSocket closed by peer")
             if opcode == 0x9:  # PING
                 self.send_pong(data)
@@ -258,20 +277,18 @@ class _WebSocketStream:
     def close(self) -> None:
         if not self._close_sent:
             self._close_sent = True
-            try:
+            with suppress(OSError):
                 self._send_frame(0x8, b"")
-            except Exception:
-                pass
-        try:
+        with suppress(OSError):
             self.sock.close()
-        except Exception:
-            pass
 
 
 class SessionSocketTransport:
     """Unified persistent transport supporting WebSocket (ws/wss), Unix Domain Sockets (unix://), and HTTP fallback."""
 
-    def __init__(self, url: str, token: str, *, session_id: str, timeout: float = 120.0):
+    def __init__(
+        self, url: str, token: str, *, session_id: str, timeout: float = 120.0
+    ):
         self.raw_url = url.strip()
         self.token = token
         self.session_id = session_id
@@ -308,7 +325,7 @@ class SessionSocketTransport:
             try:
                 self._ws = self._handshake_websocket(self._http_fallback.url)
                 return "websocket"
-            except Exception as exc:
+            except (OSError, TransportError) as exc:
                 if self.mode == "websocket":
                     raise
                 _logger.warning(
@@ -557,10 +574,8 @@ class SessionSocketTransport:
                 self._ws.close()
                 self._ws = None
             if self._unix_sock is not None:
-                try:
+                with suppress(OSError):
                     self._unix_sock.close()
-                except Exception:
-                    pass
                 self._unix_sock = None
 
 
@@ -569,7 +584,7 @@ class HeartbeatGuard:
 
     def __init__(
         self,
-        session: "UnifiedEpisodeSession",
+        session: UnifiedEpisodeSession,
         *,
         interval_sec: float = DEFAULT_HEARTBEAT_INTERVAL_SEC,
     ):
@@ -585,7 +600,9 @@ class HeartbeatGuard:
             return
         self._stop_event.clear()
         self._thread = threading.Thread(
-            target=self._run, name=f"ev-heartbeat-{self.session.session_id[:8]}", daemon=True
+            target=self._run,
+            name=f"ev-heartbeat-{self.session.session_id[:8]}",
+            daemon=True,
         )
         self._thread.start()
 
@@ -597,9 +614,9 @@ class HeartbeatGuard:
                 self.session.heartbeat()
                 self.heartbeats_sent += 1
                 self.last_heartbeat_at = time.monotonic()
-            except Exception:
-                # Transport errors surface on the main control thread's next call.
-                pass
+            except (APIError, TransportError, OSError) as exc:
+                # The next control request reports persistent connection failures.
+                _logger.debug("Heartbeat failed (%s)", type(exc).__name__)
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -642,11 +659,9 @@ class UnifiedEpisodeSession:
         self.control_step = 0
         self.finished = False
         self.auto_heartbeat = auto_heartbeat
-        self.heartbeat_guard = HeartbeatGuard(
-            self, interval_sec=heartbeat_interval_sec
-        )
+        self.heartbeat_guard = HeartbeatGuard(self, interval_sec=heartbeat_interval_sec)
 
-    def __enter__(self) -> "UnifiedEpisodeSession":
+    def __enter__(self) -> Self:
         self.transport_mode = self.transport.connect()
         return self
 
@@ -660,7 +675,11 @@ class UnifiedEpisodeSession:
             self.state = reply["session_state"]
         if isinstance(reply.get("control_step"), int):
             self.control_step = max(self.control_step, reply["control_step"])
-        if reply.get("finished") is True or self.state in {"replaying", "completed", "interrupted"}:
+        if reply.get("finished") is True or self.state in {
+            "replaying",
+            "completed",
+            "interrupted",
+        }:
             self.finished = True
             self.heartbeat_guard.stop()
         return reply
@@ -687,7 +706,11 @@ class UnifiedEpisodeSession:
         Once READY, starts the automatic background heartbeat guard
         and returns `(task_description, initial_observation_with_media)`.
         """
-        if self.transport_mode == "http" and self.transport._ws is None and self.transport._unix_sock is None:
+        if (
+            self.transport_mode == "http"
+            and self.transport._ws is None
+            and self.transport._unix_sock is None
+        ):
             self.transport_mode = self.transport.connect()
         deadline = time.monotonic() + timeout
         last_phase = None
@@ -817,15 +840,23 @@ class UnifiedEpisodeSession:
             f"/v1/submissions/{quote(self.session_id, safe='')}", timeout=timeout
         )
 
-    def download_video(self, output_path: str | Path, *, episode_id: str | None = None) -> Path:
+    def download_video(
+        self, output_path: str | Path, *, episode_id: str | None = None
+    ) -> Path:
         """Download the post-rollout TaskView MP4 video to `output_path`."""
         http_tx = self.transport._http_fallback
         if http_tx is None:
-            raise RuntimeError("Video download over HTTP requires an HTTP/WebSocket endpoint")
+            raise RuntimeError(
+                "Video download over HTTP requires an HTTP/WebSocket endpoint"
+            )
         if episode_id is None:
             results = self.submission_status().get("results", [])
             episode_id = next(
-                (r["episode_id"] for r in results if (r.get("replay") or {}).get("state") == "ready"),
+                (
+                    r["episode_id"]
+                    for r in results
+                    if (r.get("replay") or {}).get("state") == "ready"
+                ),
                 self.session_id,
             )
         replay_path = f"/v1/submissions/{quote(self.session_id, safe='')}/replays/{quote(episode_id, safe='')}"
@@ -852,10 +883,7 @@ def start_client_eval(
     timeout: float = 120.0,
     auto_heartbeat: bool = True,
 ) -> UnifiedEpisodeSession:
-    """Morphology A entry point: allocate and connect a Client Socket session directly from Python.
-
-    No prior web form submission or manual access token configuration is required.
-    """
+    """Request a session from a submission endpoint configured by the operator."""
     raw = endpoint_url.strip()
     if raw.startswith("ws://"):
         http_base = "http://" + raw[5:]
@@ -906,12 +934,7 @@ def start_client_eval(
 
 
 class UnifiedSessionRuntimeServer:
-    """Authoritative server-side session state machine with Warmup, 10s Idle Timeout, and Harbor/Encrypted-Package parity.
-
-    Used by:
-      1. Official Remote Client-Session Evaluations (portal & GPU worker)
-      2. Local Encrypted Task Packages (`EncryptedPackageLoader` + Harbor runner)
-    """
+    """Exercise the session protocol, including warmup and the client idle timeout."""
 
     def __init__(
         self,
@@ -928,6 +951,8 @@ class UnifiedSessionRuntimeServer:
         self.idle_timeout_sec = float(idle_timeout_sec)
         self.warmup_duration_sec = float(warmup_duration_sec)
         self.max_steps = int(max_steps)
+        if self.max_steps < 1:
+            raise ValueError("max_steps must be positive")
         self.package_loader = package_loader
 
         self.state = "queued"
@@ -976,27 +1001,35 @@ class UnifiedSessionRuntimeServer:
                 self.last_client_activity = now
                 if not self.trajectory_frames:
                     self.trajectory_frames.append(
-                        {"step": 0, "sim_time": 0.0, "qpos": [0.0] * 8, "rendered": True}
+                        {
+                            "step": 0,
+                            "sim_time": 0.0,
+                            "qpos": [0.0] * 8,
+                            "rendered": True,
+                        }
                     )
-        if self.state in {"ready", "running"} and self.last_client_activity is not None:
-            if now - self.last_client_activity > self.idle_timeout_sec:
-                self.state = "interrupted"
-                self.finished_at = now
-                self.rollout_result = "interrupted"
-                self.outcome = "client_idle_timeout"
-                self.reason = (
-                    f"No client request or heartbeat received for >{self.idle_timeout_sec:.1f}s"
-                )
-                self.score = 0.0
-                self.verifier_confirmed = False
-                self.replay_info = {
-                    "state": "ready" if self.replay_video_path and self.replay_video_path.is_file() else "unavailable",
-                    "kind": "trajectory_rerender",
-                    "partial": True,
-                    "recorded_control_steps": self.control_step,
-                    "recorded_simulation_seconds": round(self.sim_time, 3),
-                    "note": "No GPU Isaac Sim trajectory MP4 rendered for this protocol-only session.",
-                }
+        if (
+            self.state in {"ready", "running"}
+            and self.last_client_activity is not None
+            and now - self.last_client_activity > self.idle_timeout_sec
+        ):
+            self.state = "interrupted"
+            self.finished_at = now
+            self.rollout_result = "interrupted"
+            self.outcome = "client_idle_timeout"
+            self.reason = f"No client request or heartbeat received for >{self.idle_timeout_sec:.1f}s"
+            self.score = 0.0
+            self.verifier_confirmed = False
+            self.replay_info = {
+                "state": "ready"
+                if self.replay_video_path and self.replay_video_path.is_file()
+                else "unavailable",
+                "kind": "trajectory_rerender",
+                "partial": True,
+                "recorded_control_steps": self.control_step,
+                "recorded_simulation_seconds": round(self.sim_time, 3),
+                "note": "No GPU Isaac Sim trajectory MP4 rendered for this protocol-only session.",
+            }
 
     def check_idle_timeout(self) -> str:
         with self._lock:
@@ -1025,7 +1058,9 @@ class UnifiedSessionRuntimeServer:
             "harbor_aligned": True,
         }
 
-    def _make_observation(self, *, include_media: bool) -> tuple[dict, dict[str, bytes]]:
+    def _make_observation(
+        self, *, include_media: bool
+    ) -> tuple[dict, dict[str, bytes]]:
         obs = {
             "ok": True,
             "task_id": self.task_id,
@@ -1033,7 +1068,9 @@ class UnifiedSessionRuntimeServer:
             "sim_time": round(self.sim_time, 4),
             "terminated": self.state in {"replaying", "completed", "interrupted"},
             "state": {
-                "joint_positions": [round(0.05 * ((self.control_step + i) % 7), 4) for i in range(8)],
+                "joint_positions": [
+                    round(0.05 * ((self.control_step + i) % 7), 4) for i in range(8)
+                ],
                 "joint_velocities": [0.0] * 8,
             },
             "media": {
@@ -1071,7 +1108,8 @@ class UnifiedSessionRuntimeServer:
                         "control_step": self.control_step,
                         "error": {
                             "code": "SESSION_IDLE_TIMEOUT",
-                            "message": self.reason or "Session interrupted due to idle timeout",
+                            "message": self.reason
+                            or "Session interrupted due to idle timeout",
                         },
                     },
                     {},
@@ -1081,7 +1119,9 @@ class UnifiedSessionRuntimeServer:
                 if self.state in {"ready", "running"}:
                     self._touch_locked()
                     self.heartbeats += 1
-                return self._envelope_locked({"heartbeat_ack": True, "heartbeats": self.heartbeats}), {}
+                return self._envelope_locked(
+                    {"heartbeat_ack": True, "heartbeats": self.heartbeats}
+                ), {}
 
             if op == "wait_ready":
                 if self.state in {"ready", "running"}:
@@ -1092,7 +1132,10 @@ class UnifiedSessionRuntimeServer:
                     )
                     return (
                         self._envelope_locked(
-                            {"description": self._task_description(), "observation": obs}
+                            {
+                                "description": self._task_description(),
+                                "observation": obs,
+                            }
                         ),
                         blobs,
                     )
@@ -1113,17 +1156,27 @@ class UnifiedSessionRuntimeServer:
                     {},
                 )
 
-            self._touch_locked()
+            req_id = str(arguments.get("request_id") or "")
+            if op == "act" and req_id in self.receipts:
+                return self.receipts[req_id], {}
+            if self.state == "completed" and op in {"act", "give_up"}:
+                response = self._envelope_locked()
+                response.update(ok=False, error={"code": "EPISODE_FINISHED"})
+                return response, {}
+
+            if self.state in {"ready", "running"}:
+                self._touch_locked()
 
             if op == "describe":
                 return self._envelope_locked(self._task_description()), {}
 
             if op in {"get_obs", "observe"}:
-                self.get_obs_calls += 1
+                if self.state != "completed":
+                    self.get_obs_calls += 1
                 obs, blobs = self._make_observation(
                     include_media=bool(arguments.get("include_media", True))
                 )
-                if self.trajectory_frames:
+                if self.trajectory_frames and self.state != "completed":
                     self.trajectory_frames[-1]["rendered"] = True
                 return self._envelope_locked(obs), blobs
 
@@ -1136,11 +1189,11 @@ class UnifiedSessionRuntimeServer:
                 )
 
             if op == "act":
-                req_id = str(arguments.get("request_id") or "")
-                if req_id and req_id in self.receipts:
-                    return self.receipts[req_id], {}
                 expected_step = arguments.get("expected_step")
-                if isinstance(expected_step, int) and expected_step != self.control_step:
+                if (
+                    isinstance(expected_step, int)
+                    and expected_step != self.control_step
+                ):
                     return (
                         {
                             "ok": False,
@@ -1150,9 +1203,13 @@ class UnifiedSessionRuntimeServer:
                         },
                         {},
                     )
-                if self.state == "ready":
-                    self.state = "running"
-                steps = max(1, min(int(arguments.get("steps", 1)), 1000))
+                requested = arguments.get("steps", 1)
+                if type(requested) is not int or requested < 1:
+                    response = self._envelope_locked()
+                    response.update(ok=False, error={"code": "INVALID_STEPS"})
+                    return response, {}
+                self.state = "running"
+                steps = min(requested, 1000, self.max_steps - self.control_step)
                 self.act_calls += 1
                 self.control_step += steps
                 self.sim_time += steps * (1.0 / 15.0)
@@ -1185,6 +1242,7 @@ class UnifiedSessionRuntimeServer:
                             score=0.0,
                         )
                 obs, blobs = self._make_observation(include_media=render_obs)
+                obs["executed_steps"] = steps
                 response = self._envelope_locked(obs)
                 if req_id:
                     self.receipts[req_id] = response
@@ -1251,7 +1309,8 @@ class UnifiedSessionRuntimeServer:
             "task_id": self.task_id,
             "level": "L1",
             "session_state": self.state,
-            "rollout_result": self.rollout_result or ("running" if self.state in {"ready", "running"} else self.state),
+            "rollout_result": self.rollout_result
+            or ("running" if self.state in {"ready", "running"} else self.state),
             "outcome": self.outcome or self.state,
             "reason": self.reason or "",
             "success_score": self.score,
@@ -1268,8 +1327,11 @@ class UnifiedSessionRuntimeServer:
     def _envelope_locked(self, data: dict | None = None) -> dict:
         now = time.monotonic()
         idle_remaining = (
-            max(0.0, round(self.idle_timeout_sec - (now - self.last_client_activity), 2))
-            if self.last_client_activity is not None and self.state in {"ready", "running"}
+            max(
+                0.0, round(self.idle_timeout_sec - (now - self.last_client_activity), 2)
+            )
+            if self.last_client_activity is not None
+            and self.state in {"ready", "running"}
             else None
         )
         res = {
@@ -1330,7 +1392,9 @@ class EncryptedPackageLoader:
                 "A valid decrypt key (>=16 chars via --key-file or EMBODIVERSE_PACKAGE_KEY) is required"
             )
         if not (accept_data_license and accept_nvidia_eula):
-            raise ValueError("Data license and NVIDIA EULA consent are required to activate package")
+            raise ValueError(
+                "Data license and NVIDIA EULA consent are required to activate package"
+            )
         self.activated = False
         self.key_fingerprint = hashlib.sha256(self.key.encode("utf-8")).hexdigest()[:16]
 
@@ -1344,7 +1408,9 @@ class EncryptedPackageLoader:
         elif self.package_path.is_file():
             meta = {"package_file": self.package_path.name}
         else:
-            raise ValueError(f"Encrypted task package path does not exist: {self.package_path}")
+            raise ValueError(
+                f"Encrypted task package path does not exist: {self.package_path}"
+            )
         self.activated = True
         return {
             "activated": True,
@@ -1428,25 +1494,26 @@ class HarborLocalRuntime:
                 if size <= 0 or size > 64 * 1024 * 1024:
                     break
                 payload = self._recv_exact(conn, size)
+                if not payload:
+                    break
                 req_header, _ = unpack_frame(payload)
                 op = str(req_header.get("op") or "status")
                 args = req_header.get("arguments") or {}
                 reply_header, reply_blobs = self.runtime.dispatch(op, args)
                 out_frame = pack_frame(reply_header, reply_blobs)
                 conn.sendall(struct.pack("!I", len(out_frame)) + out_frame)
-        except Exception:
-            pass
+        except (OSError, TransportError, ValueError) as exc:
+            _logger.debug("Local session connection closed (%s)", type(exc).__name__)
         finally:
-            try:
+            with suppress(OSError):
                 conn.close()
-            except Exception:
-                pass
 
-    @staticmethod
-    def _recv_exact(conn: socket.socket, n: int) -> bytes:
+    def _recv_exact(self, conn: socket.socket, n: int) -> bytes:
         chunks = []
         rem = n
         while rem > 0:
+            if self._stop.is_set():
+                return b""
             try:
                 chunk = conn.recv(rem)
             except TimeoutError:
@@ -1484,18 +1551,18 @@ class HarborLocalRuntime:
             ),
             encoding="utf-8",
         )
-        return {"result_json": str(result_file), "trajectory_dir": str(traj_dir), "summary": summary}
+        return {
+            "result_json": str(result_file),
+            "trajectory_dir": str(traj_dir),
+            "summary": summary,
+        }
 
     def close(self) -> None:
         self._stop.set()
         if self._server_sock is not None:
-            try:
+            with suppress(OSError):
                 self._server_sock.close()
-            except Exception:
-                pass
+            if self._thread is not None:
+                self._thread.join(timeout=1.0)
             self._server_sock = None
-        if self.unix_socket_path.exists():
-            try:
-                self.unix_socket_path.unlink()
-            except OSError:
-                pass
+            self.unix_socket_path.unlink(missing_ok=True)

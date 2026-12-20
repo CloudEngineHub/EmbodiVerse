@@ -41,9 +41,9 @@ def test_no_simulator_dependencies():
 def test_model_credentials_use_separate_private_request():
     client = EvaluationClient("http://127.0.0.1:1", "t" * 40)
     calls = []
-    client.transport.request = lambda path, body=None: calls.append((path, body)) or {
-        "ok": True
-    }
+    client.transport.request = lambda path, body=None: (
+        calls.append((path, body)) or {"ok": True}
+    )
     client.configure_model(
         "submission",
         base_url="https://model.example/v1",
@@ -164,9 +164,9 @@ def test_local_client_from_connection_and_multi_task_routes(tmp_path, monkeypatc
 
 
 def test_usage_queries_leave_the_current_snapshot_unchanged():
-    from examples.minimal_example import _mock_local_task_server
+    from examples.mock_task import mock_task_server
 
-    with _mock_local_task_server() as config:
+    with mock_task_server() as config:
         env = LocalClient(**config)
         env.image()
         env.image(camera="camera_1")

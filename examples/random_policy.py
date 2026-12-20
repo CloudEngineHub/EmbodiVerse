@@ -14,11 +14,8 @@ class BoundedRandomPolicy:
         action = description["task"]["action"]
         self.field = action.get("field")
         self.format = action.get("format")
-        if self.field == "targets" and self.format == "channel_map":
-            pass
-        elif self.field == "joint_position_targets":
-            pass
-        else:
+        channel_map = self.field == "targets" and self.format == "channel_map"
+        if not channel_map and self.field != "joint_position_targets":
             raise ValueError(f"Unsupported action schema: {action}")
         self.channels = action["channels"]
         self.rng = random.Random(self.seed)

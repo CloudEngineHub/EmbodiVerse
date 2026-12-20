@@ -10,7 +10,7 @@ This guide covers hardware and OS prerequisites, installing the lightweight **`e
 
 - **OS & Architecture**: **Ubuntu 22.04 LTS or 24.04 LTS (`x86_64`, `GLIBC >= 2.35`)**, logged in as a regular non-root Linux user with `sudo` privileges.
 - **GPU & NVIDIA Driver**: **NVIDIA RTX GPU** (RT Cores required for RTX ray-traced rendering; **>= 12 GB free VRAM** required, **16–24+ GB VRAM** recommended) with **NVIDIA Linux Driver `535.129+`** (`550+` recommended) supporting CUDA, Vulkan, and headless EGL (`nvidia-smi` must detect your GPU).
-- **Disk Space**: **>= 150 GB free disk space** for the full 100-task `EmbodiVerse-100` release (~28 GB for the installed Isaac Sim + Newton runtime + ~90 GB task shards + first-run RTX shader caches; **>= 45 GB free** if downloading a single starter task).
+- **Disk space** — The 98 task archives total 111.2 GiB. If the downloads and installation share a disk, allow space for both copies, the runtime, temporary files and shader caches. For a smaller install, start with [one task](runtime-setup.md#1-download-task-packages--unpack-core-launcher).
 - **Python Version Requirements**:
   - **Single Conda Environment (Simplest)**: Use **Python `3.12`** (`conda create -n embodiverse python=3.12 -y`), which supports both `embodiverse-client` and the **Isaac Sim + Newton** simulation wheels (`cp312`) in one environment.
   - **Separate Policy & Simulation Environments (Optional)**: Because your policy communicates with the simulator over local loopback HTTP (`127.0.0.1`), if your own VLM/VLA/RL model requires **Python `3.10` or `3.11`** or conflicting dependencies, you can run `embodiverse-client` inside your model's Conda environment (`Python 3.10–3.12`) while keeping **Isaac Sim + Newton** in a dedicated **Python `3.12`** environment (`conda create -n embodiverse-sim python=3.12 -y` or `/opt/embodiverse-runtime`).
@@ -81,7 +81,7 @@ Inspect `./minimal_out/` for:
 - `rollout.mp4` — encoded H.264 rollout video
 - `frames/frame_0000.png` … `frame_0005.png` — per-step camera frames
 - `description.json` — task prompt & channel bounds
-- `rollout_summary.json` — rollout step summary
+- `rollout_summary.json` — executed control steps, simulation time and request counts by operation
 
 ---
 

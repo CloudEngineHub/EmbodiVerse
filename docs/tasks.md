@@ -10,7 +10,7 @@
 
 ## 1. Released Task Shards — EmbodiVerse-100 (`98 Active Tasks` · `98 Embodiments`)
 
-**EmbodiVerse-1K** spans **1,000 tasks across 143 open-world embodiments** (29 configuration groups) and **5 application domains** (*Engineering*, *Transport*, *Services*, *Agriculture*, and *Science*). **EmbodiVerse-100** open-sources **100 tasks across 100 embodiments** via Hugging Face ([`MirroS-Lab/EmbodiVerse`](https://huggingface.co/datasets/MirroS-Lab/EmbodiVerse)) using a **Shared Core + Per-Task Shard** layout (`embodiverse-core.tar.gz` + `tasks/<TaskID>.tar.gz`) for local interactive testing, policy integration, and self-evaluation. To schedule official Leaderboard evaluation, apply via the <a href="https://embodiverse.github.io/eval.html"><b>Official Evaluation Portal</b></a> or [Official Evaluation & Community](../README.md#-official-evaluation--community).
+**EmbodiVerse-1K** spans **1,000 tasks across 143 open-world embodiments** (29 configuration groups) and **5 application domains** (*Engineering*, *Transport*, *Services*, *Agriculture*, and *Science*). **EmbodiVerse-100** provides **98 L1 tasks across 98 embodiments** via Hugging Face ([`MirroS-Lab/EmbodiVerse`](https://huggingface.co/datasets/MirroS-Lab/EmbodiVerse)) using a **Shared Core + Per-Task Shard** layout (`embodiverse-core.tar.gz` + `tasks/<TaskID>.tar.gz`) for local interactive testing, policy integration, and self-evaluation. To schedule official Leaderboard evaluation, apply via the <a href="https://embodiverse.github.io/eval.html"><b>Official Evaluation Portal</b></a> or [Official Evaluation & Community](../README.md#-official-evaluation--community).
 
 - **Engineering (`T1xx`)**: `39` tasks across `39` embodiments
 - **Transport (`T2xx`)**: `28` tasks across `28` embodiments

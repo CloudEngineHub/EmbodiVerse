@@ -7,7 +7,7 @@ Keep your `embodiverse` Conda environment (or `.venv`) active in your `embodiver
 ## Release Package Layout
 
 - **`embodiverse-core.tar.gz`** *(shared launcher)*: Contains the simulation bridge, pinned Isaac Sim + Newton dependency lockfiles (`requirements/task-runtime.txt`), portable Blender 5.2.3 LTS installer (`tooling/install_blender.sh`), and local control tools (`tooling/`). Unpacked once and shared across all tasks.
-- **`tasks/<TaskID>.tar.gz`** *(per-task shard)*: Contains the 3D USD scene, robot model, and step-level verifier for one specific task (e.g., `tasks/E001-T201.tar.gz`). Download all 100 released `EmbodiVerse-100` tasks across 100 embodiments (full list in [`docs/tasks.md`](tasks.md)) or only the specific tasks you want to test.
+- **`tasks/<TaskID>.tar.gz`** *(per-task shard)*: Contains the 3D USD scene, robot model, and step-level verifier for one specific task (e.g., `tasks/E001-T201.tar.gz`). Download all [98 published tasks](tasks.md) or select individual shards.
 - **`~/.embodiverse/connection.json`** *(auto-generated local link)*: Created automatically during registration with a random `127.0.0.1` port and local token so your Python scripts can talk to the local simulation service. **You never need to create or edit this file manually**—all SDK commands load it automatically.
 
 ---
@@ -26,8 +26,8 @@ tar -xzf ./task_env/embodiverse-core.tar.gz -C ./task_env
 
 > **Tip (Download a single task only)**: To download just one task shard (e.g., `E001-T201`) instead of the full dataset:
 > ```bash
-> hf download MirroS-Lab/EmbodiVerse --repo-type dataset --local-dir ./task_env \
->   manifest.json embodiverse-core.tar.gz tasks/E001-T201.tar.gz
+> hf download MirroS-Lab/EmbodiVerse manifest.json embodiverse-core.tar.gz tasks/E001-T201.tar.gz \
+>   --repo-type dataset --local-dir ./task_env
 > tar -xzf ./task_env/embodiverse-core.tar.gz -C ./task_env
 > ```
 
@@ -35,7 +35,7 @@ tar -xzf ./task_env/embodiverse-core.tar.gz -C ./task_env
 
 ## 2. Install Isaac Sim + Newton + Blender Runtime (One-Time Setup, Python 3.12)
 
-Install **NVIDIA Isaac Sim** (`isaacsim` RTX & Kit extensions), **Newton** (`newton`, `mujoco`, `mujoco-warp`, `warp-lang`, `torch`, ~28 GB installed), and **Blender `5.2.3 LTS`** (`/opt/blender`, ~1.2 GB unpacked, used by Blender-rendered tasks). **No Omniverse Launcher or manual standalone Isaac Sim archive download is needed**—all simulation packages install directly as pinned **Python `3.12` wheels** from PyPI (`https://pypi.org/simple`) and NVIDIA's wheel index (`https://pypi.nvidia.com`) via `./task_env/requirements/task-runtime.txt`.
+The runtime lockfile pins Isaac Sim 6.1.0.0 and Newton 1.5.0 for Python 3.12. Both options install the Python packages from PyPI and NVIDIA’s wheel index. Tasks that use Blender require Blender 5.2.3 LTS or a compatible installation.
 
 Choose **Option A (Conda)** or **Option B (Standalone Script)**:
 

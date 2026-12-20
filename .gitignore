@@ -8,5 +8,18 @@ dist/
 .ruff_cache/
 .local/
 *.token
+.env
+.env.local
+
+# Local downloads, connection details and example outputs
+/task_env/
+/connection.json
+/minimal_out/
+/gpu_eval_*/
+/local_check_out/
+/local_eval_out/
+/custom_rollout/
+/*_replay.mp4
+
 .DS_Store
 */.gitignore

@@ -15,7 +15,9 @@ def _load_policy(spec: str):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="EmbodiVerse local encrypted package & evaluation client")
+    parser = argparse.ArgumentParser(
+        description="EmbodiVerse local encrypted package & evaluation client"
+    )
     parser.add_argument("--endpoint", default="http://127.0.0.1:8879")
     parser.add_argument(
         "--timeout",
@@ -51,7 +53,7 @@ def main():
 
     session_cmd = sub.add_parser(
         "run-session",
-        help="Connect a persistent Socket/WebSocket client session with Warmup & 10s Heartbeat Lease",
+        help="Run a policy in a persistent session with automatic heartbeats",
     )
     session_cmd.add_argument("submission_id")
     session_cmd.add_argument(
@@ -115,9 +117,7 @@ def main():
     elif args.command == "run-session":
         policy = _load_policy(args.policy)
         session = client.session(args.submission_id)
-        result = run_session(
-            session, policy, warmup_timeout=args.warmup_timeout
-        )
+        result = run_session(session, policy, warmup_timeout=args.warmup_timeout)
     else:
         policy = _load_policy(args.policy)
         result = run(client, args.submission_id, policy, wait_seconds=args.wait_seconds)

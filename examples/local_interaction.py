@@ -48,7 +48,9 @@ def main():
     args = parser.parse_args()
     env = LocalClient.from_connection(args.connection, timeout=180)
     if env.status().get("phase") != "ready":
-        raise SystemExit("Start a task first (`ev_client.py start --task <TaskID>`) and wait for READY")
+        raise SystemExit(
+            "Start a task first (`ev_client.py start --task <TaskID>`) and wait for READY"
+        )
     args.out.mkdir(parents=True, exist_ok=True)
     description, before = env.describe(), env.observe()
     (args.out / "before.png").write_bytes(env.image())

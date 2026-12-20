@@ -41,8 +41,7 @@ usage = env.usage()["usage"]
 print(usage["control_steps_remaining"], usage["request_counts"])
 
 # 7. Optionally end the episode early with an explicit reason
-if False:
-    env.give_up(reason="Target out of workspace")
+# env.give_up(reason="Target out of workspace")
 ```
 
 ---
@@ -57,16 +56,16 @@ if False:
   - `env.image(camera="<camera_id>")` fetches a specific public camera listed in `spec["task"]["cameras"]` or `obs["observation"]["images"]`.
 - **Step-Level Private Verification**: The simulation checks task goal and safety predicates after every control tick. There is no manual "declare success" call—`obs["terminated"]` becomes `True` automatically when goal criteria are met, an irreversible safety constraint fails, or the simulated time budget expires.
 - **Control-Step Budget**: Only `act()` advances physics. The released L1 service requires a short action explanation in `reasoning`. If the episode ends partway through a batch, only executed steps count.
-- **Host Episode Time Limit**: Each episode has a fixed host (real-time) limit of **12 hours (43,200 s)**, counted from the episode reset during task start-up (start-up after the reset, typically a few minutes, is included). It covers all agent thinking, SDK calls and simulation time. When it expires the episode ends as `budget_exhausted` with reason `wall_timeout`, scored as `failure`. The limit is enforced by the local task service and is intentionally not exposed in `describe`, observations or `usage`.
+- **Host time limit** — The 12-hour clock (43,200 seconds) starts at episode reset. It includes subsequent startup, agent thinking, SDK calls and simulation. Expiry produces `budget_exhausted` with reason `wall_timeout`, scored as `failure`. The service keeps the timer private.
 - **Switching Tasks**: Switch tasks from the terminal with `python ./task_env/tooling/ev_client.py start --task <TaskID>`, in the browser console (`console.py`), or programmatically via `env.stop()` followed by `env.start(task_id="<TaskID>", ...)`.
 
 ### Checking episode usage
 
 The local service reports `control_steps_used`, `max_control_steps`, `control_steps_remaining`, `requests_total` and per-operation `request_counts` in `env.usage()["usage"]`. Request counts are diagnostic (`request_limit_enforced: false`). All calls take real time.
 
-Check `core.core_version` in the downloaded `manifest.json`. The [December 17 build of core 1.0.0](https://huggingface.co/datasets/MirroS-Lab/EmbodiVerse/tree/b5eae554120b29892f56a817c24087cbfd4716b5) counts some internal operations separately. The 1.0.1 column applies only if you have installed that core version.
+Check `core.core_version` in the downloaded `manifest.json`. The [December 17 build of core 1.0.0](https://huggingface.co/datasets/MirroS-Lab/EmbodiVerse/tree/b5eae554120b29892f56a817c24087cbfd4716b5) counts some internal operations separately. The last two columns show requests recorded per call.
 
-| Call during an active episode | Control steps used | Requests in that 1.0.0 build | Requests with core 1.0.1 |
+| Active episode call | Control steps used | Core 1.0.0 (Dec 17) | Core 1.0.1 |
 | --- | ---: | --- | ---: |
 | `act()` | Actual steps executed | 1 | 1 |
 | `describe()`, `observe()`, `model_files()`, `give_up()` | 0 | 1 | 1 |
@@ -77,6 +76,8 @@ Check `core.core_version` in the downloaded `manifest.json`. The [December 17 bu
 `image()` and `read_model()` return raw bytes. Read `env.usage()["usage"]` after the call to see its count. With core 1.0.0, save the snapshot while the worker is running. With core 1.0.1, the counters freeze at termination and the service keeps the final snapshot available through `usage()` and `status()` until the next task starts.
 
 Accounting is implemented by the task service. When upgrading the core, extract the matching `embodiverse-core.tar.gz` and register the service again using the [runtime setup guide](runtime-setup.md).
+
+In SDK 0.1.1, `run_session(session, policy)` runs until termination. Set `max_iterations` for a shorter local check. The example's `--steps` flag counts policy actions. A single action can execute multiple control steps.
 
 ---
 
@@ -130,8 +131,8 @@ step_idx = 0
 (frames_dir / f"frame_{step_idx:04d}.png").write_bytes(env.image())
 
 while not obs.get("terminated", False) and step_idx < 30:
-    action = {"targets": {}}  # Fill in channel targets from your model/policy
-    obs = env.act(action, steps=10, reasoning="Advance toward goal")
+    action = {"targets": {}}  # An empty map holds the current references
+    obs = env.act(action, steps=1, reasoning="Hold the current command references")
     step_idx += 1
     (frames_dir / f"frame_{step_idx:04d}.png").write_bytes(env.image())
 

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import base64
-from contextlib import contextmanager
 import hashlib
 import logging
 import socket
 import struct
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
 import pytest
 
@@ -125,25 +126,45 @@ def _ws_server(handler):
     srv.listen(4)
     srv.settimeout(5.0)
     port = srv.getsockname()[1]
-    errors: list[BaseException] = []
 
     def _serve() -> None:
-        try:
-            conn, _ = srv.accept()
+        conn, _ = srv.accept()
+        with conn:
             conn.settimeout(5.0)
-            with conn:
-                handler(conn)
-        except BaseException as exc:
-            errors.append(exc)
+            handler(conn)
 
-    thread = threading.Thread(target=_serve, daemon=True)
-    thread.start()
-    try:
-        yield port, errors
-    finally:
-        thread.join(timeout=5.0)
-        srv.close()
-        assert not thread.is_alive(), "WebSocket test server thread hung"
+    with ThreadPoolExecutor(max_workers=1) as pool, srv:
+        server = pool.submit(_serve)
+        yield port
+        server.result(timeout=5.0)
+
+
+def test_session_frame_round_trip():
+    payload = {"front": b"rgb", "wrist": b"", "depth": b"\x00\x01"}
+    assert unpack_frame(pack_frame({"ok": True}, payload)) == ({"ok": True}, payload)
+
+
+@pytest.mark.parametrize("header, blobs", [([], {}), ({}, {1: b""}), ({}, {"a": 10})])
+def test_bad_frame_argument_types(header, blobs):
+    with pytest.raises(TypeError):
+        pack_frame(header, blobs)
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        b"{",
+        b'{"blob_manifest":{}}',
+        b'{"blob_manifest":[null]}',
+        b'{"blob_manifest":[{"name":"a","offset":0}]}',
+        b'{"blob_manifest":[{"name":"a","offset":0,"size":true}]}',
+        b'{"blob_manifest":[{"name":"a","offset":1,"size":1}]}',
+        b'{"blob_manifest":[{"name":"a","offset":0,"size":0},{"name":"a","offset":0,"size":0}]}',
+    ],
+)
+def test_malformed_session_frame_reports_transport_error(header):
+    with pytest.raises(TransportError):
+        unpack_frame(struct.pack("!I", len(header)) + header)
 
 
 def test_websocket_initial_buffer_consumed_without_socket_read():
@@ -184,7 +205,7 @@ def test_websocket_handshake_preserves_coalesced_bytes():
                 reply = pack_frame({"ok": True, "echo_op": req_hdr["op"]})
                 conn.sendall(_build_ws_frame(0x2, reply))
 
-    with _ws_server(handler) as (port, errors):
+    with _ws_server(handler) as port:
         tx = SessionSocketTransport(
             f"ws://127.0.0.1:{port}", TEST_TOKEN, session_id="sub-coalesce", timeout=5.0
         )
@@ -195,7 +216,6 @@ def test_websocket_handshake_preserves_coalesced_bytes():
             assert blobs == {}
         finally:
             tx.close()
-    assert not errors
     assert seen_pongs == [b"hi"]
 
 
@@ -207,7 +227,7 @@ def test_websocket_handshake_handles_split_crlf():
         time.sleep(0.02)
         conn.sendall(raw[-2:])
 
-    with _ws_server(handler) as (port, errors):
+    with _ws_server(handler) as port:
         tx = SessionSocketTransport(
             f"ws://127.0.0.1:{port}", TEST_TOKEN, session_id="sub-split", timeout=5.0
         )
@@ -215,7 +235,6 @@ def test_websocket_handshake_handles_split_crlf():
             assert tx.connect() == "websocket"
         finally:
             tx.close()
-    assert not errors
 
 
 def test_websocket_reassembles_fragmented_binary_with_interleaved_ping():
@@ -243,7 +262,7 @@ def test_websocket_reassembles_fragmented_binary_with_interleaved_ping():
         assert pong_op == 0xA
         seen_pongs.append(pong_data)
 
-    with _ws_server(handler) as (port, errors):
+    with _ws_server(handler) as port:
         tx = SessionSocketTransport(
             f"ws://127.0.0.1:{port}", TEST_TOKEN, session_id="sub-frag", timeout=5.0
         )
@@ -254,7 +273,6 @@ def test_websocket_reassembles_fragmented_binary_with_interleaved_ping():
             assert blobs == {"overview": expected_blob}
         finally:
             tx.close()
-    assert not errors
     assert seen_pongs == [b"mid-ping"]
 
 
@@ -384,7 +402,7 @@ def test_websocket_handshake_preserves_base_path_prefix():
         reply = pack_frame({"ok": True, "op": req_hdr["op"]})
         conn.sendall(_build_ws_frame(0x2, reply))
 
-    with _ws_server(handler) as (port, errors):
+    with _ws_server(handler) as port:
         tx = SessionSocketTransport(
             f"ws://127.0.0.1:{port}/proxy/embodiverse/",
             TEST_TOKEN,
@@ -398,7 +416,6 @@ def test_websocket_handshake_preserves_base_path_prefix():
         finally:
             tx.close()
 
-    assert not errors
     assert (
         captured["req_line"]
         == "GET /proxy/embodiverse/v1/submissions/sub-prefix/session/ws HTTP/1.1"
@@ -427,41 +444,31 @@ def test_websocket_handshake_host_formatting(
     monkeypatch, url, expected_address, expected_host, expected_path
 ):
     captured: dict[str, object] = {}
-    responder_errors: list[BaseException] = []
-    threads: list[threading.Thread] = []
+
+    def responder(sock):
+        with sock:
+            req_line, headers = _read_handshake_request(sock)
+            captured["req_line"] = req_line
+            captured["headers"] = headers
+            sock.sendall(_handshake_101(headers["sec-websocket-key"]))
 
     def fake_create_connection(address, timeout=None):
         captured["address"] = address
         server_sock, client_sock = socket.socketpair()
         server_sock.settimeout(2.0)
-
-        def responder() -> None:
-            try:
-                with server_sock:
-                    req_line, headers = _read_handshake_request(server_sock)
-                    captured["req_line"] = req_line
-                    captured["headers"] = headers
-                    server_sock.sendall(_handshake_101(headers["sec-websocket-key"]))
-            except BaseException as exc:
-                responder_errors.append(exc)
-
-        t = threading.Thread(target=responder, daemon=True)
-        t.start()
-        threads.append(t)
+        replies.append(pool.submit(responder, server_sock))
         return client_sock
 
+    replies = []
     monkeypatch.setattr(socket, "create_connection", fake_create_connection)
-
-    tx = SessionSocketTransport(url, TEST_TOKEN, session_id="sub-host", timeout=5.0)
-    try:
-        assert tx.connect() == "websocket"
-    finally:
-        # Responder closes right after 101; tx.close() safely ignores EPIPE on CLOSE.
-        tx.close()
-    for t in threads:
-        t.join(timeout=2.0)
-        assert not t.is_alive()
-    assert not responder_errors
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        tx = SessionSocketTransport(url, TEST_TOKEN, session_id="sub-host", timeout=5.0)
+        try:
+            assert tx.connect() == "websocket"
+        finally:
+            tx.close()
+        for reply in replies:
+            reply.result(timeout=2.0)
     assert captured["address"] == expected_address
     assert captured["headers"]["host"] == expected_host
     assert captured["req_line"] == f"GET {expected_path} HTTP/1.1"
@@ -507,7 +514,7 @@ def test_websocket_handshake_rejects_invalid_responses(response_fn, match):
         if payload:
             conn.sendall(payload)
 
-    with _ws_server(handler) as (port, errors):
+    with _ws_server(handler) as port:
         tx = SessionSocketTransport(
             f"ws://127.0.0.1:{port}",
             TEST_TOKEN,
@@ -516,7 +523,6 @@ def test_websocket_handshake_rejects_invalid_responses(response_fn, match):
         )
         with pytest.raises(TransportError, match=match):
             tx.connect()
-    assert not errors
 
 
 def test_websocket_auto_mode_falls_back_to_http_on_non_101_and_logs(caplog):
@@ -524,14 +530,13 @@ def test_websocket_auto_mode_falls_back_to_http_on_non_101_and_logs(caplog):
         _read_handshake_request(conn)
         conn.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
 
-    with _ws_server(handler) as (port, errors):
+    with _ws_server(handler) as port:
         tx = SessionSocketTransport(
             f"http://127.0.0.1:{port}", TEST_TOKEN, session_id="sub-auto", timeout=5.0
         )
         with caplog.at_level(logging.WARNING, logger="embodiverse_client.session"):
             assert tx.connect() == "http"
         assert "falling back to HTTP" in caplog.text
-    assert not errors
 
 
 def test_websocket_handshake_enforces_deadline():
@@ -547,7 +552,7 @@ def test_websocket_handshake_enforces_deadline():
                 break
             release.wait(0.05)
 
-    with _ws_server(handler) as (port, errors):
+    with _ws_server(handler) as port:
         tx = SessionSocketTransport(
             f"ws://127.0.0.1:{port}", TEST_TOKEN, session_id="sub-slow", timeout=0.25
         )
@@ -558,4 +563,3 @@ def test_websocket_handshake_enforces_deadline():
             assert time.monotonic() - t0 < 1.5
         finally:
             release.set()
-    assert not errors
