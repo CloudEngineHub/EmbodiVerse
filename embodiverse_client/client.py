@@ -301,14 +301,15 @@ class LocalClient:
         return self.transport.request("/license")
 
     def status(self):
-        """Service phase; while a task is ready it also carries a `usage` snapshot."""
+        """Service phase and the current or last available episode usage."""
         return self.transport.request("/status")
 
     def usage(self):
         """Episode budget and per-operation request counts.
 
-        Reading usage is not counted. Requests are informational only: only the
-        simulated control-step budget (advanced by `act`) ends an episode.
+        Read the snapshot from the response's `usage` field. This call leaves
+        the counters unchanged. Only executed control steps and host time
+        limit the episode.
         """
         return self.transport.request("/usage")
 

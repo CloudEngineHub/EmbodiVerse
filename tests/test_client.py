@@ -146,13 +146,34 @@ def test_local_client_from_connection_and_multi_task_routes(tmp_path, monkeypatc
     )
     env.image()
     env.image(camera="camera_1")
+    env.model_files()
+    env.read_model("/model/robot.urdf")
     env.usage()
+    env.status()
 
     assert calls[0] == ("/tasks", None, False)
     assert calls[1][0] == "/start" and calls[1][1]["task_id"] == "E001-T201"
-    assert calls[2] == ("/image", None, True)
-    assert calls[3] == ("/image?camera=camera_1", None, True)
-    assert calls[4] == ("/usage", None, False)
+    assert calls[2:] == [
+        ("/image", None, True),
+        ("/image?camera=camera_1", None, True),
+        ("/model/files", None, False),
+        ("/model?path=%2Fmodel%2Frobot.urdf", None, True),
+        ("/usage", None, False),
+        ("/status", None, False),
+    ]
+
+
+def test_usage_queries_leave_the_current_snapshot_unchanged():
+    from examples.minimal_example import _mock_local_task_server
+
+    with _mock_local_task_server() as config:
+        env = LocalClient(**config)
+        env.image()
+        env.image(camera="camera_1")
+        snapshot = env.usage()["usage"]
+        assert snapshot["request_counts"] == {"image": 2}
+        assert snapshot["control_steps_used"] == 0
+        assert env.status()["usage"] == env.usage()["usage"] == snapshot
 
 
 def test_minimal_example_default_connection_and_mock(tmp_path):
@@ -180,6 +201,16 @@ def test_minimal_example_default_connection_and_mock(tmp_path):
     summary = json.loads((out_dir / "rollout_summary.json").read_text(encoding="utf-8"))
     assert summary["actions_sent"] == 2
     assert summary["frames_saved"] == 3
+    usage = summary["usage"]
+    assert usage["control_steps_used"] == summary["final_control_step"] == 20
+    assert usage["requests_total"] == 7
+    assert usage["request_limit_enforced"] is False
+    assert usage["request_counts"] == {
+        "describe": 1,
+        "observe": 1,
+        "image": 3,
+        "act": 2,
+    }
     assert (out_dir / "step_000.png").is_file()
     assert (out_dir / "step_002.png").is_file()
     assert [p.name for p in sorted((out_dir / "frames").glob("frame_*.png"))] == [

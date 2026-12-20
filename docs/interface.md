@@ -29,14 +29,18 @@ Path("camera_0.png").write_bytes(env.image())
 for rel_path in env.model_files().get("files", []):
     raw_bytes = env.read_model(rel_path)
 
-# 5. Command channel targets for `steps` control ticks (omitted channels hold reference target)
+# 5. Hold current references for one tick and give a short action explanation
 obs = env.act(
-    {"targets": {"control_0": 0.0}},
-    steps=10,
-    reasoning="Hold current joint pose while inspecting initial state",
+    {"targets": {}},
+    steps=1,
+    reasoning="Keep the current command references while checking the initial state.",
 )
 
-# 6. Optionally end the episode early with an explicit reason
+# 6. Check remaining control steps and counts by operation
+usage = env.usage()["usage"]
+print(usage["control_steps_remaining"], usage["request_counts"])
+
+# 7. Optionally end the episode early with an explicit reason
 if False:
     env.give_up(reason="Target out of workspace")
 ```
@@ -52,13 +56,31 @@ if False:
   - `env.image()` returns PNG bytes from the primary public camera.
   - `env.image(camera="<camera_id>")` fetches a specific public camera listed in `spec["task"]["cameras"]` or `obs["observation"]["images"]`.
 - **Step-Level Private Verification**: The simulation checks task goal and safety predicates after every control tick. There is no manual "declare success" call—`obs["terminated"]` becomes `True` automatically when goal criteria are met, an irreversible safety constraint fails, or the simulated time budget expires.
-- **Episode Budget & Usage**: An episode ends only when the goal is reached, a frozen task rule fails, the simulated control-step budget (advanced solely by `act`) is used up, the host episode time limit expires, or you call `give_up`. `describe`, `observe`, `image`, `model_files` and `read_model` never consume the episode budget, and each SDK call reaches the task exactly once. Every response carries a `usage` snapshot (`control_steps_used`, `max_control_steps`, `control_steps_remaining`, `requests_total`, per-operation `request_counts`); `env.usage()` and `env.status()` return it without being counted. Requests are counted for transparency only (`request_limit_enforced: false`).
+- **Control-Step Budget**: Only `act()` advances physics. The released L1 service requires a short action explanation in `reasoning`. If the episode ends partway through a batch, only executed steps count.
 - **Host Episode Time Limit**: Each episode has a fixed host (real-time) limit of **12 hours (43,200 s)**, counted from the episode reset during task start-up (start-up after the reset, typically a few minutes, is included). It covers all agent thinking, SDK calls and simulation time. When it expires the episode ends as `budget_exhausted` with reason `wall_timeout`, scored as `failure`. The limit is enforced by the local task service and is intentionally not exposed in `describe`, observations or `usage`.
 - **Switching Tasks**: Switch tasks from the terminal with `python ./task_env/tooling/ev_client.py start --task <TaskID>`, in the browser console (`console.py`), or programmatically via `env.stop()` followed by `env.start(task_id="<TaskID>", ...)`.
 
+### Checking episode usage
+
+The local service reports `control_steps_used`, `max_control_steps`, `control_steps_remaining`, `requests_total` and per-operation `request_counts` in `env.usage()["usage"]`. Request counts are diagnostic (`request_limit_enforced: false`). All calls take real time.
+
+Check `core.core_version` in the downloaded `manifest.json`. The [December 17 build of core 1.0.0](https://huggingface.co/datasets/MirroS-Lab/EmbodiVerse/tree/b5eae554120b29892f56a817c24087cbfd4716b5) counts some internal operations separately. The 1.0.1 column applies only if you have installed that core version.
+
+| Call during an active episode | Control steps used | Requests in that 1.0.0 build | Requests with core 1.0.1 |
+| --- | ---: | --- | ---: |
+| `act()` | Actual steps executed | 1 | 1 |
+| `describe()`, `observe()`, `model_files()`, `give_up()` | 0 | 1 | 1 |
+| `image()` | 0 | 1 media read plus 1 observation if no current frame is cached | 1 |
+| `read_model()` | 0 | 1 file read plus 1 listing if the manifest is uncached | 1 |
+| `usage()`, `status()` | 0 | 0 | 0 |
+
+`image()` and `read_model()` return raw bytes. Read `env.usage()["usage"]` after the call to see its count. With core 1.0.0, save the snapshot while the worker is running. With core 1.0.1, the counters freeze at termination and the service keeps the final snapshot available through `usage()` and `status()` until the next task starts.
+
+Accounting is implemented by the task service. When upgrading the core, extract the matching `embodiverse-core.tar.gz` and register the service again using the [runtime setup guide](runtime-setup.md).
+
 ---
 
-## 3. Episode Outcomes & Scoring
+## 3. Local Episode Outcomes & Scoring
 
 Each finished episode is reported with one `rollout_result`; the native outcome and reason are kept alongside it.
 
@@ -66,9 +88,11 @@ Each finished episode is reported with one `rollout_result`; the native outcome 
 | --- | --- | --- |
 | `success` | Goal reached within the simulated time budget | 1 |
 | `failure` | Simulated time budget used up (`simulation_deadline`), a frozen failure rule triggered, the 12-hour host episode time limit expired (`wall_timeout`), or `give_up` | 0, counted in the success-rate denominator, not re-run |
-| `interrupted` | System fault (renderer/GPU/process crash, lost connection) | Fix the fault and re-run the latest episode; when reporting a fixed snapshot with unresolved interruptions, report their count and use all tasks as the denominator |
+| `interrupted` | System fault (renderer/GPU/process crash, lost connection) | Correct the fault and retry with the same task, system, seed and conditions |
 
-Request counts never produce `interrupted` or `failure`.
+For a fixed local snapshot, divide successes by all scheduled runs. Count a retried run once and report unresolved interruptions separately. Preserve the original reason of a legacy `request_limit` result and rerun that case under the current protocol before including it in a current comparison.
+
+The official leaderboard's default view uses the [common completed tasks protocol](tasks.md#2-leaderboard--evaluation-protocol). Its denominator includes tasks with a definitive verdict across all compared systems.
 
 ---
 

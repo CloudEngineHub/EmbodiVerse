@@ -12,6 +12,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -24,7 +25,7 @@ import threading
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from embodiverse_client import APIError, LocalClient
+from embodiverse_client import APIError, LocalClient, TransportError
 from examples.random_policy import BoundedRandomPolicy
 
 
@@ -54,7 +55,7 @@ def _tiny_png_bytes(step: int) -> bytes:
 
 @contextmanager
 def _mock_local_task_server():
-    """Lightweight loopback server implementing the exact LocalClient task contract."""
+    """Loopback server for the calls used by the example."""
     token = "ev-mock-local-" + secrets.token_hex(20)
     channels = [
         {
@@ -79,12 +80,24 @@ def _mock_local_task_server():
         "sim_time": 0.0,
         "refs": [0.0, -0.6, 0.0, -2.1, 0.0, 1.5, 0.78, 0.04],
     }
+    requests = Counter()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
             pass
 
         def _reply(self, payload, *, binary: bool = False):
+            if not binary:
+                payload["usage"] = {
+                    "control_steps_used": state["step"],
+                    "max_control_steps": None,
+                    "control_steps_remaining": None,
+                    "sim_time": round(state["sim_time"], 4),
+                    "requests_total": sum(requests.values()),
+                    "request_counts": dict(requests),
+                    "request_limit_enforced": False,
+                    "finished": False,
+                }
             raw = payload if binary else json.dumps(payload).encode("utf-8")
             self.send_response(200)
             self.send_header(
@@ -95,11 +108,14 @@ def _mock_local_task_server():
             self.wfile.write(raw)
 
         def do_GET(self):
+            if self.path == "/usage":
+                return self._reply({"ok": True})
             if self.path == "/status":
                 return self._reply(
                     {"ok": True, "phase": "ready", "task_id": "E001-T201"}
                 )
             if self.path == "/describe":
+                requests["describe"] += 1
                 return self._reply(
                     {
                         "ok": True,
@@ -118,6 +134,7 @@ def _mock_local_task_server():
                     }
                 )
             if self.path == "/observe":
+                requests["observe"] += 1
                 return self._reply(
                     {
                         "ok": True,
@@ -132,6 +149,7 @@ def _mock_local_task_server():
                     }
                 )
             if self.path == "/image" or self.path.startswith("/image?camera="):
+                requests["image"] += 1
                 return self._reply(_tiny_png_bytes(state["step"]), binary=True)
             self.send_error(404)
 
@@ -139,6 +157,7 @@ def _mock_local_task_server():
             length = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(length)) if length else {}
             if self.path == "/act":
+                requests["act"] += 1
                 steps = int(body.get("steps", 1))
                 targets = (body.get("action") or {}).get("targets") or {}
                 for idx, ch in enumerate(channels):
@@ -285,6 +304,14 @@ def run_minimal_loop(
     final_img = out_dir / f"step_{executed:03d}.png"
     final_img.write_bytes(latest_png)
 
+    # Binary frame reads can follow the final JSON observation.
+    usage = obs.get("usage")
+    if isinstance(usage, dict) or isinstance(status.get("usage"), dict):
+        try:
+            usage = env.usage().get("usage", usage)
+        except (APIError, TransportError) as exc:
+            print(f"Could not read final usage: {exc}", file=sys.stderr)
+
     artifacts = ["description.json", "step_000.png", final_img.name, "frames/"]
     video_path = out_dir / "rollout.mp4"
     encoded_video = False
@@ -302,6 +329,8 @@ def run_minimal_loop(
         "terminated": bool(obs.get("terminated", False)),
         "artifacts": artifacts,
     }
+    if isinstance(usage, dict):
+        summary["usage"] = usage
     (out_dir / "rollout_summary.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8"
     )
