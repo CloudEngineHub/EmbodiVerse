@@ -61,7 +61,7 @@ def run_minimal_loop(
     fps: int = 5,
     save_video: bool = True,
 ) -> dict:
-    env = LocalClient(config["endpoint"], config["token"], timeout=600)
+    env = LocalClient(config["endpoint"], config["token"])
     status = env.status()
     if status.get("phase") != "ready":
         raise SystemExit(

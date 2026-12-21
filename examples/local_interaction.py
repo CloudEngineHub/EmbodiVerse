@@ -46,7 +46,7 @@ def main():
         help="Output directory for before/after camera frames and JSON receipts",
     )
     args = parser.parse_args()
-    env = LocalClient.from_connection(args.connection, timeout=180)
+    env = LocalClient.from_connection(args.connection)
     if env.status().get("phase") != "ready":
         raise SystemExit(
             "Start a task first (`ev_client.py start --task <TaskID>`) and wait for READY"

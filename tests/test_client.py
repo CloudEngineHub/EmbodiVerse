@@ -3,6 +3,7 @@ import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -173,7 +174,62 @@ def test_usage_queries_leave_the_current_snapshot_unchanged():
         snapshot = env.usage()["usage"]
         assert snapshot["request_counts"] == {"image": 2}
         assert snapshot["control_steps_used"] == 0
+        assert snapshot["reset_control_steps"] == snapshot["action_control_steps"] == 0
         assert env.status()["usage"] == env.usage()["usage"] == snapshot
+
+
+@pytest.mark.parametrize(
+    ("path", "binary", "status", "limit_mib"),
+    [
+        ("/model?path=mesh", True, 200, 256),
+        ("/v1/episodes/e/model?path=mesh", True, 200, 256),
+        ("/model/files", False, 200, 32),
+        ("/model?path=mesh", True, 403, 32),
+        ("/image", True, 200, 32),
+    ],
+)
+def test_response_limit_is_specific_to_model_files(
+    path, binary, status, limit_mib, monkeypatch
+):
+    client = LocalClient("http://127.0.0.1:1", "t" * 40)
+    sizes = []
+
+    class Response(BytesIO):
+        def read(self, size):
+            sizes.append(size)
+            return super().read(size)
+
+    def open_response(request, timeout):
+        assert timeout == 1560
+        response = Response(b'{"ok": true}')
+        response.status = status
+        response.headers = {}
+        return response
+
+    monkeypatch.setattr(client.transport.http, "open", open_response)
+    if status == 200:
+        client.transport.request(path, binary=binary)
+    else:
+        from embodiverse_client import APIError
+
+        with pytest.raises(APIError):
+            client.transport.request(path, binary=binary)
+    assert sizes == [limit_mib * 2**20 + 1]
+
+
+def test_truncated_model_response_is_rejected(monkeypatch):
+    client = LocalClient("http://127.0.0.1:1", "t" * 40, timeout=7)
+
+    def truncated(request, timeout):
+        assert timeout == 7
+        response = BytesIO(b"partial")
+        response.status = 200
+        response.headers = {"Content-Length": "200"}
+        return response
+
+    monkeypatch.setattr(client.transport.http, "open", truncated)
+    with pytest.raises(TransportError, match="Incomplete resource"):
+        client.read_model("/model/arm.stl")
 
 
 def test_minimal_example_default_connection_and_mock(tmp_path):

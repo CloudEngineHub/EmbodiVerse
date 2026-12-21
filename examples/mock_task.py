@@ -70,6 +70,8 @@ def mock_task_server():
             if not binary:
                 payload["usage"] = {
                     "control_steps_used": state["step"],
+                    "reset_control_steps": 0,
+                    "action_control_steps": state["step"],
                     "max_control_steps": None,
                     "control_steps_remaining": None,
                     "sim_time": round(state["sim_time"], 4),

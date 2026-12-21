@@ -55,7 +55,8 @@ print(usage["control_steps_remaining"], usage["request_counts"])
   - `env.image()` returns PNG bytes from the primary public camera.
   - `env.image(camera="<camera_id>")` fetches a specific public camera listed in `spec["task"]["cameras"]` or `obs["observation"]["images"]`.
 - **Step-Level Private Verification**: The simulation checks task goal and safety predicates after every control tick. There is no manual "declare success" call—`obs["terminated"]` becomes `True` automatically when goal criteria are met, an irreversible safety constraint fails, or the simulated time budget expires.
-- **Control-Step Budget**: Only `act()` advances physics. The released L1 service requires a short action explanation in `reasoning`. If the episode ends partway through a batch, only executed steps count.
+- **Control-step budget** — After reset, only `act()` advances physics. Some tasks include initial settling in the simulation horizon. The released L1 service requires a short action explanation in `reasoning`. If the episode ends partway through a batch, only executed steps count.
+- **Motion interlocks** — When `APIError.code == "ACTION_INTERLOCKED"`, check `exc.payload["executed_steps"]` and the current state before correcting the command. A multi-step batch can have a completed prefix. Never replay it blindly.
 - **Host time limit** — The 12-hour clock (43,200 seconds) starts at episode reset. It includes subsequent startup, agent thinking, SDK calls and simulation. Expiry produces `budget_exhausted` with reason `wall_timeout`, scored as `failure`. The service keeps the timer private.
 - **Switching Tasks**: Switch tasks from the terminal with `python ./task_env/tooling/ev_client.py start --task <TaskID>`, in the browser console (`console.py`), or programmatically via `env.stop()` followed by `env.start(task_id="<TaskID>", ...)`.
 
@@ -63,9 +64,11 @@ print(usage["control_steps_remaining"], usage["request_counts"])
 
 The local service reports `control_steps_used`, `max_control_steps`, `control_steps_remaining`, `requests_total` and per-operation `request_counts` in `env.usage()["usage"]`. Request counts are diagnostic (`request_limit_enforced: false`). All calls take real time.
 
+Core 1.0.2 also splits `control_steps_used` into `reset_control_steps` and `action_control_steps`. For example, E087-T305 settles for two seconds at 10 kHz. The first action starts at step 20,000 with zero action steps used. A command can be accepted without advancing physics. Use `executed_steps` for motion and `ok` for acceptance.
+
 Check `core.core_version` in the downloaded `manifest.json`. The [December 17 build of core 1.0.0](https://huggingface.co/datasets/MirroS-Lab/EmbodiVerse/tree/b5eae554120b29892f56a817c24087cbfd4716b5) counts some internal operations separately. The last two columns show requests recorded per call.
 
-| Active episode call | Control steps used | Core 1.0.0 (Dec 17) | Core 1.0.1 |
+| Active episode call | Control steps used | Core 1.0.0 (Dec 17) | Core 1.0.1 and later |
 | --- | ---: | --- | ---: |
 | `act()` | Actual steps executed | 1 | 1 |
 | `describe()`, `observe()`, `model_files()`, `give_up()` | 0 | 1 | 1 |
@@ -74,6 +77,8 @@ Check `core.core_version` in the downloaded `manifest.json`. The [December 17 bu
 | `usage()`, `status()` | 0 | 0 | 0 |
 
 `image()` and `read_model()` return raw bytes. Read `env.usage()["usage"]` after the call to see its count. With core 1.0.0, save the snapshot while the worker is running. With core 1.0.1, the counters freeze at termination and the service keeps the final snapshot available through `usage()` and `status()` until the next task starts.
+
+SDK 0.1.2 waits up to 1,560 seconds per local request by default. Override this with `LocalClient.from_connection(timeout=...)`. If an action response is lost, check the last confirmed state before sending another action. SDK 0.1.2 and core 1.0.2 support declared model files up to 256 MiB each. The SDK keeps a 32 MiB limit for other responses.
 
 Accounting is implemented by the task service. When upgrading the core, extract the matching `embodiverse-core.tar.gz` and register the service again using the [runtime setup guide](runtime-setup.md).
 
