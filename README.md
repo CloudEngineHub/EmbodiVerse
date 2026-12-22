@@ -13,6 +13,10 @@
 </p>
 
 <p align="center">
+  <a href="https://mirros.ai/blog/embodiverse">EmbodiVerse: One Intelligence, Infinite Embodiments</a>
+</p>
+
+<p align="center">
   <img src="assets/teaser.jpg" alt="EmbodiVerse Teaser" width="100%"/>
   <br>
   <b>EmbodiVerse</b> spans a broad spectrum of open-world embodiments and practical physical tasks.
