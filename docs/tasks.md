@@ -121,6 +121,20 @@ Follow [Step 2: Download Tasks & Install Runtime](runtime-setup.md) and [Step 3:
 | `E137-T101` | Engineering | `E137` · Detachable Crawling Hand | Collect Fasteners | `tasks/E137-T101.tar.gz` |
 | `E138-T201` | Transport | `E138` · Modular Foldable Surface | Transfer Carton | `tasks/E138-T201.tar.gz` |
 
+### Updating E078-T404
+
+In **Collect Scattered Logs** task version **1.1.0**, standing trees block the forwarder only at their main trunks. Branches and leaves remain visible. The empty forwarder now weighs 19,000 kg including cameras. The simulator and public URDF use the same chassis mass and inertia scaling.
+
+The success criteria and time limits are unchanged. The physics changed, so report the task version with your results and rerun older attempts before comparing scores.
+
+If the [shared runtime](runtime-setup.md) is already installed, run these commands from the directory containing `task_env` to update just this task and its manifest.
+
+```bash
+hf download MirroS-Lab/EmbodiVerse manifest.json tasks/E078-T404.tar.gz \
+  --repo-type dataset --local-dir ./task_env
+sudo python3 ./task_env/tooling/install_local.py
+```
+
 ---
 
 ## 2. Leaderboard & Evaluation Protocol
