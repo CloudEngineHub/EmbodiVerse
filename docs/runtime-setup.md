@@ -1,6 +1,6 @@
 # Step 2 — Download Task Packages, Install Isaac Sim + Newton + Blender & Register Service
 
-Keep your `embodiverse` Conda environment (or `.venv`) active in your `embodiverse-client` directory. This guide downloads the released task shards from Hugging Face ([`MirroS-Lab/EmbodiVerse`](https://huggingface.co/datasets/MirroS-Lab/EmbodiVerse)), performs the one-time **Isaac Sim + Newton + Blender 5.2.3 LTS** installation before launching tasks, and starts the isolated local task service.
+Keep your `embodiverse` Conda environment (or `.venv`) active in your `embodiverse-client` directory. This guide downloads the released task shards from Hugging Face ([`MirroS-Lab/EmbodiVerse`](https://huggingface.co/datasets/MirroS-Lab/EmbodiVerse)), performs the one-time **Isaac Sim + Newton + Blender 5.2.3 LTS** installation before launching tasks, and starts the local task service—**no `sudo` required** (encrypted task assets are decrypted on demand only after explicit license acceptance and automatically cleaned up on stop/exit).
 
 ---
 
@@ -35,13 +35,13 @@ tar -xzf ./task_env/embodiverse-core.tar.gz -C ./task_env
 
 ## 2. Install Isaac Sim + Newton + Blender Runtime (One-Time Setup, Python 3.12)
 
-The runtime lockfile pins Isaac Sim 6.1.0.0 and Newton 1.5.0 for Python 3.12. Both options install the Python packages from PyPI and NVIDIA’s wheel index. Tasks that use Blender require Blender 5.2.3 LTS or a compatible installation.
+The runtime lockfile pins Isaac Sim 6.1.0.0 and Newton 1.5.0 for Python 3.12. Both options install the Python packages from PyPI and NVIDIA’s wheel index—**no `sudo` required**. Tasks that use Blender require Blender 5.2.3 LTS or a compatible installation (`~/.local/share/embodiverse-blender` by default).
 
 Choose **Option A (Conda)** or **Option B (Standalone Script)**:
 
 ### Option A — Install into Your Conda Environment (Recommended)
 
-Uses `uv pip` as a fast parallel wheel installer to install all packages **directly inside your active `embodiverse` Conda environment** (`$CONDA_PREFIX`—no separate `uv` environment is created; if keeping your policy separate, run `conda create -n embodiverse-sim python=3.12 -y && conda activate embodiverse-sim` first), then installs portable **Blender `5.2.3 LTS`** into `/opt/blender`:
+Uses `uv pip` as a fast parallel wheel installer to install all packages **directly inside your active `embodiverse` Conda environment** (`$CONDA_PREFIX`—no separate `uv` environment is created; if keeping your policy separate, run `conda create -n embodiverse-sim python=3.12 -y && conda activate embodiverse-sim` first), then installs portable **Blender `5.2.3 LTS`** into `~/.local/share/embodiverse-blender`:
 
 ```bash
 pip install uv==0.13.0
@@ -51,33 +51,33 @@ uv pip install --python "$CONDA_PREFIX/bin/python" \
   --index-strategy unsafe-best-match \
   -r ./task_env/requirements/task-runtime.txt
 
-# One-time portable Blender 5.2.3 LTS install to /opt/blender (skipped automatically if already installed)
-sudo bash ./task_env/tooling/install_blender.sh
+# One-time portable Blender 5.2.3 LTS install (skipped automatically if already installed)
+bash ./task_env/tooling/install_blender.sh
 ```
 
-*(Already have Blender `5.2+` at a custom path? Skip `install_blender.sh` and run `sudo EMBODIVERSE_BLENDER=/path/to/blender python3 ./task_env/tooling/install_local.py` in Step 3.)*
+*(Already have Blender `5.2+` at a custom path? Skip `install_blender.sh` and run `EMBODIVERSE_BLENDER=/path/to/blender python3 ./task_env/tooling/install_local.py` in Step 3.)*
 
-### Option B — Standalone System Installer (Without Conda)
+### Option B — Standalone Installer (Without Conda)
 
-Automatically bootstraps standalone Python `3.12.14` + `uv`, installs all locked Isaac Sim + Newton packages into `/opt/embodiverse-runtime`, and installs portable **Blender `5.2.3 LTS`** into `/opt/blender`:
+Automatically bootstraps standalone Python `3.12.14` + `uv`, installs all locked Isaac Sim + Newton packages into `~/.local/share/embodiverse-runtime` (or `/opt/embodiverse-runtime` if invoked as `root`), and installs portable **Blender `5.2.3 LTS`**:
 
 ```bash
-sudo bash ./task_env/tooling/install_runtime.sh
+bash ./task_env/tooling/install_runtime.sh
 ```
 
 ---
 
 ## 3. Register Task Shards & Start the Local Task Service
 
-Auto-detect your `embodiverse` Conda runtime (or `/opt/embodiverse-runtime`), register all downloaded `tasks/*.tar.gz` shards into `/opt/embodiverse-task`, start the background local task service, and create `~/.embodiverse/connection.json`:
+Auto-detect your `embodiverse` Conda runtime (or `~/.local/share/embodiverse-runtime`), register all downloaded `tasks/*.tar.gz` shards into `~/.local/share/embodiverse-task` (no `sudo` required; compatible with Slurm/Enroot/Apptainer single-UID containers), start the background local task service, and create `~/.embodiverse/connection.json`:
 
 ```bash
-sudo python3 ./task_env/tooling/install_local.py
+python3 ./task_env/tooling/install_local.py
 ```
 
 > **Tips**:
-> - **Adding more tasks later**: Download new `tasks/<TaskID>.tar.gz` files into `./task_env/tasks/` and re-run `sudo python3 ./task_env/tooling/install_local.py`. Existing `~/.embodiverse/connection.json` credentials are preserved automatically.
-> - **Custom Conda env or separate data disk**: Pass `--runtime "$CONDA_PREFIX"` to select a specific Conda environment explicitly, or `--install-root /data/embodiverse-task` if `/` has limited free disk space. See [Headless GPU Servers & Runtime Options](local.md#3-advanced-install_localpy-options-multi-conda--custom-disks) for details.
+> - **Adding more tasks later**: Download new `tasks/<TaskID>.tar.gz` files into `./task_env/tasks/` and re-run `python3 ./task_env/tooling/install_local.py`. Existing `~/.embodiverse/connection.json` credentials are preserved automatically.
+> - **Custom Conda env or separate data disk**: Pass `--runtime "$CONDA_PREFIX"` to select a specific Conda environment explicitly, or `--install-root /data/embodiverse-task` if `$HOME` has limited free disk space. See [Headless GPU Servers & Runtime Options](local.md#3-advanced-install_localpy-options-multi-conda--custom-disks) for details.
 
 ---
 

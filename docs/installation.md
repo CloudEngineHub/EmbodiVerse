@@ -8,22 +8,24 @@ This guide covers hardware and OS prerequisites, installing the lightweight **`e
 
 ## 1. Prerequisites & System Dependencies
 
-- **OS & Architecture**: **Ubuntu 22.04 LTS or 24.04 LTS (`x86_64`, `GLIBC >= 2.35`)**, logged in as a regular non-root Linux user with `sudo` privileges.
+- **OS & Architecture**: **Ubuntu 22.04 LTS or 24.04 LTS (`x86_64`, `GLIBC >= 2.35`)**. **No `sudo` / `root` privileges required**—works directly for regular Linux users as well as HPC/cloud containers (including Slurm + Enroot, Apptainer/Singularity, and rootless Docker).
 - **GPU & NVIDIA Driver**: **NVIDIA RTX GPU** (RT Cores required for RTX ray-traced rendering; **>= 12 GB free VRAM** required, **16–24+ GB VRAM** recommended) with **NVIDIA Linux Driver `535.129+`** (`550+` recommended) supporting CUDA, Vulkan, and headless EGL (`nvidia-smi` must detect your GPU).
 - **Disk space** — The 98 task archives total 111.2 GiB. If the downloads and installation share a disk, allow space for both copies, the runtime, temporary files and shader caches. For a smaller install, start with [one task](runtime-setup.md#1-download-task-packages--unpack-core-launcher).
 - **Python Version Requirements**:
   - **Single Conda Environment (Simplest)**: Use **Python `3.12`** (`conda create -n embodiverse python=3.12 -y`), which supports both `embodiverse-client` and the **Isaac Sim + Newton** simulation wheels (`cp312`) in one environment.
-  - **Separate Policy & Simulation Environments (Optional)**: Because your policy communicates with the simulator over local loopback HTTP (`127.0.0.1`), if your own VLM/VLA/RL model requires **Python `3.10` or `3.11`** or conflicting dependencies, you can run `embodiverse-client` inside your model's Conda environment (`Python 3.10–3.12`) while keeping **Isaac Sim + Newton** in a dedicated **Python `3.12`** environment (`conda create -n embodiverse-sim python=3.12 -y` or `/opt/embodiverse-runtime`).
-- **System Libraries (`apt`)**: Install required Vulkan, EGL/OpenGL, X11, OpenMP, POSIX ACL, and `ffmpeg` (for `rollout.mp4` video encoding) packages before setup:
+  - **Separate Policy & Simulation Environments (Optional)**: Because your policy communicates with the simulator over local loopback HTTP (`127.0.0.1`), if your own VLM/VLA/RL model requires **Python `3.10` or `3.11`** or conflicting dependencies, you can run `embodiverse-client` inside your model's Conda environment (`Python 3.10–3.12`) while keeping **Isaac Sim + Newton** in a dedicated **Python `3.12`** environment (`conda create -n embodiverse-sim python=3.12 -y` or `~/.local/share/embodiverse-runtime`).
+- **System Libraries (if not already present in your host or container image)**: Vulkan, EGL/OpenGL, X11, OpenMP, `xz-utils`, and `ffmpeg` (for `rollout.mp4` video encoding). On a bare Ubuntu machine with `sudo`, install them once with:
 
 ```bash
 sudo apt-get update && sudo apt-get install -y \
-  git curl ca-certificates xz-utils acl ffmpeg \
+  git curl ca-certificates xz-utils ffmpeg \
   libvulkan1 vulkan-tools libegl1 libgl1 libglu1-mesa \
   libgomp1 libatomic1 libx11-6 libxext6 libxi6 libxfixes3 libxrender1 libxkbcommon0 \
   libxrandr2 libxcursor1 libxxf86vm1 libsm6 libice6 \
   python3 python3-venv
 ```
+
+*(On managed GPU clusters or Slurm/Enroot/Apptainer containers without `sudo`, skip this step if the base image already provides Vulkan/EGL/OpenGL and `ffmpeg`.)*
 
 ---
 

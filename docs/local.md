@@ -61,22 +61,22 @@ Keep the local and remote port numbers identical (`$EV_PORT:$EV_PORT`), as the l
 
 ---
 
-## 3. Advanced `install_local.py` Options (Multi-Conda & Custom Disks)
+## 3. Advanced `install_local.py` Options (Multi-Conda, Custom Disks & Containers)
 
-`sudo python3 ./task_env/tooling/install_local.py` supports optional flags for custom server layouts:
+`python3 ./task_env/tooling/install_local.py` runs without `sudo` (including inside Slurm + Enroot, Apptainer/Singularity, and rootless Docker containers) and supports optional flags for custom server layouts:
 
 - **Separate Policy & Simulation Conda Environments (`--runtime`)**:
   If your policy uses `Python 3.10` or `3.11` while Isaac Sim + Newton (`cp312`) is installed in a dedicated Conda environment (e.g., `embodiverse-sim`), pass its path explicitly:
   ```bash
-  sudo python3 ./task_env/tooling/install_local.py --runtime "$HOME/miniconda3/envs/embodiverse-sim"
+  python3 ./task_env/tooling/install_local.py --runtime "$HOME/miniconda3/envs/embodiverse-sim"
   ```
 - **Custom Installation Disk (`--install-root`)**:
-  If `/` has limited disk space, store installed task shards and runtime caches on a larger mounted volume (must be owned by `root` and not world-writable, e.g., `/data/embodiverse-task`):
+  If `$HOME` has limited disk space, store installed task shards and runtime caches on any user-writable mounted volume (e.g., `/data/$USER/embodiverse-task` or `$SCRATCH/embodiverse-task`):
   ```bash
-  sudo mkdir -p /data/embodiverse-task
-  sudo python3 ./task_env/tooling/install_local.py --install-root /data/embodiverse-task
+  mkdir -p /data/$USER/embodiverse-task
+  python3 ./task_env/tooling/install_local.py --install-root /data/$USER/embodiverse-task
   ```
 - **Installing Additional or Updated Packages**:
-  Download new `tasks/<TaskID>.tar.gz` shards (or an updated `embodiverse-core.tar.gz` extracted with `tar -xzf ./task_env/embodiverse-core.tar.gz -C ./task_env`) and re-run `sudo python3 ./task_env/tooling/install_local.py`. Existing `~/.embodiverse/connection.json` credentials are preserved automatically.
+  Download new `tasks/<TaskID>.tar.gz` shards (or an updated `embodiverse-core.tar.gz` extracted with `tar -xzf ./task_env/embodiverse-core.tar.gz -C ./task_env`) and re-run `python3 ./task_env/tooling/install_local.py`. Existing `~/.embodiverse/connection.json` credentials are preserved automatically.
 
 [Python SDK & Video Recording](interface.md) · [Tasks, Leaderboard & Evaluation](tasks.md) · [Back to README](../README.md)

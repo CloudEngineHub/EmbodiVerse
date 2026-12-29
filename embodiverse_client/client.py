@@ -300,7 +300,7 @@ class LocalClient:
         if not path.is_file():
             raise FileNotFoundError(
                 f"Local connection file not found at {path}. "
-                "Run `sudo python3 ./task_env/tooling/install_local.py` first."
+                "Run `python3 ./task_env/tooling/install_local.py` first."
             )
         cfg = decode(path.read_bytes())
         return cls(cfg["endpoint"], cfg["token"], timeout=timeout)
